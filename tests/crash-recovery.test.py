@@ -110,6 +110,13 @@ class Recovery(unittest.TestCase):
         for file in (self.data, self.db):
             with self.assertRaises(BlockingIOError):
                 updater.clear_candidate_marker(file)
+        # Even accidental replacement of the anchor alone cannot admit a writer
+        # on the new inode while the original marker is still present.
+        displaced = self.root / 'displaced'
+        anchors[0].rename(displaced)
+        self.refused(self.launch())
+        self.assertNotEqual(anchors[0].stat().st_ino, inodes[0])
+        displaced.replace(anchors[0])
         self.stop(holder, signal.SIGKILL)
         restarted = self.launch()
         self.ready(restarted)

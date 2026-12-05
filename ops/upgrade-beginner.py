@@ -108,6 +108,9 @@ def clear_candidate_marker(file):
                 or not os.path.samestat(info, marker.lstat())):
             raise ValueError('Unknown storage lock remains after stop.')
         marker.unlink()
+        directory = os.open(marker.parent, os.O_DIRECTORY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
     finally:
         os.close(fd)
 

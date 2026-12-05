@@ -62,10 +62,13 @@ function validDatabase(data) {
     return true;
   } catch { return false; }
 }
-async function publishFile(temporary, file) {
-  await rename(temporary, file);
+async function syncParent(file) {
   const dir = await open(path.dirname(file), 'r');
   try { await dir.sync(); } finally { await dir.close(); }
+}
+async function publishFile(temporary, file) {
+  await rename(temporary, file);
+  await syncParent(file);
 }
 async function atomicWrite(file, content) {
   const temporary = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
@@ -106,15 +109,18 @@ async function lockStore(file) {
     if (result.error) throw result.error;
     if (result.status === 75) throw Error('Storage lock held by another writer.');
     if (result.status !== 0) throw Error('Cannot acquire kernel storage lock.');
+    // Make the stable name durable before publishing its compatibility link.
+    await syncParent(anchor);
     try { await link(anchor, marker); }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const previous = await lstat(marker, { bigint: true });
-      if (previous.dev !== inode.dev || previous.ino !== inode.ino)
-        throw Error('Legacy or unknown storage lock remains; inspect while stopped.');
-    }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    const previous = await lstat(marker, { bigint: true });
+    if (previous.dev !== inode.dev || previous.ino !== inode.ino)
+      throw Error('Legacy or unknown storage lock remains; inspect while stopped.');
     return async () => {
-      try { await unlink(marker); } finally { await handle.close(); }
+      try {
+        await unlink(marker);
+        await syncParent(marker);
+      } finally { await handle.close(); }
     };
   } catch (error) { await handle.close(); throw error; }
 }
