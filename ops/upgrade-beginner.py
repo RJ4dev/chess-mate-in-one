@@ -5,6 +5,7 @@ Stopped backup includes SQLite. Health failure restores previous code.
 Never changes Tailscale or reinstalls the service.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ UNIT = Path('/etc/systemd/system/chess-ranking.service')
 DROP = Path('/etc/systemd/system/chess-ranking.service.d/50-learning.conf')
 DROP_TEXT = '[Service]\nEnvironment=LEARNING_FILE=/var/lib/chess-ranking/learning.sqlite\n'
 OLD_HASH = 'f5205aba67a4f5c2e9d4be3f2fdb332eace1ad1611ffea78f57099f1beaf556c'
+CATALOGUE_HASH = '1c8ec8d7fdc29ce39c63cc50fa521f8ada51629143f68d653cef070a23d5d3fe'
 LEARNING = DATA.parent/'learning.sqlite'
 BACKUP_ROOT = Path('/var/backups/chess-ranking')
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -89,11 +91,36 @@ def learning_healthy(beginner=False):
         if beginner and 'beginner-v1' not in learning.get('contentGroups', []):
             raise ValueError('Beginner catalogue capability is not enabled.')
 
+def clear_candidate_marker(file):
+    # Only after systemctl stop. Never create or unlink the stable anchor.
+    marker = Path(str(file) + '.lock')
+    if not os.path.lexists(marker):
+        return
+    anchor = Path(str(file) + '.flock')
+    if not os.path.lexists(anchor):
+        raise ValueError('Legacy storage lock remains after stop.')
+    fd = os.open(anchor, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or info.st_uid != file.parent.stat().st_uid or info.st_size
+                or not os.path.samestat(info, marker.lstat())):
+            raise ValueError('Unknown storage lock remains after stop.')
+        marker.unlink()
+        directory = os.open(marker.parent, os.O_DIRECTORY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
+    finally:
+        os.close(fd)
+
+
 def backup_state(backup, old):
-    # Called only while stopped. Never remove a lock left by an unclean exit.
+    # A byte copy of just the main SQLite file needs a clean stopped DB.
+    if any(os.path.lexists(str(LEARNING) + suffix) for suffix in ('-journal', '-wal', '-shm')):
+        raise ValueError('SQLite sidecar remains after stop; recover before backup.')
     for file in (DATA, LEARNING):
-        if Path(str(file)+'.lock').exists():
-            raise ValueError('Storage lock remains after stop; inspect before proceeding.')
+        clear_candidate_marker(file)
         if private_file(file).st_mode & 0o077:
             raise ValueError('Storage must be private.')
         shutil.copy2(file, backup/file.name)
@@ -118,7 +145,7 @@ def main():
     if private_file(DATA).st_mode & 0o077: raise ValueError('Account JSON must be private.')
     if DATA.parent.stat().st_mode & 0o077: raise ValueError('Data directory must be private.')
     old = CODE.read_bytes(); current = hashlib.sha256(old).hexdigest()
-    if current not in (OLD_HASH, args.source_sha256): raise ValueError('Unexpected backend version; refusing to overwrite.')
+    if current not in (OLD_HASH, CATALOGUE_HASH, args.source_sha256): raise ValueError('Unexpected backend version; refusing to overwrite.')
     dropins = run('systemctl', 'show', SERVICE, '--property=DropInPaths', '--value')
     if dropins != str(DROP): raise ValueError('Expected the existing SQLite learning drop-in only.')
     private_file(DROP, 0)
@@ -130,6 +157,7 @@ def main():
     for parent in (CODE.parent, DROP.parent.parent, Path(NODE).parent):
         if parent.is_symlink() or parent.stat().st_uid != 0 or parent.stat().st_mode & 0o022: raise ValueError('Unsafe root-owned installation directory.')
     if DROP.parent.exists() and (DROP.parent.is_symlink() or DROP.parent.stat().st_uid != 0 or DROP.parent.stat().st_mode & 0o022): raise ValueError('Unsafe drop-in directory.')
+    run('/usr/bin/flock', '--version')
     run(NODE, '--input-type=module', '-e', "import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync(':memory:');d.close();")
     url = f'https://raw.githubusercontent.com/RJ4dev/chess-mate-in-one/{args.source_commit}/backend/server.mjs'
     with urllib.request.urlopen(url, timeout=20) as response: source = verify_digest(response.read(131073), args.source_sha256)
@@ -153,9 +181,14 @@ def main():
     except BaseException:
         if stopped:
             run('systemctl', 'stop', SERVICE)
-            atomic_code(old)
+            # A failed candidate can have died before graceful marker release.
+            # Only discard markers when we actually installed candidate code.
+            if CODE.read_bytes() != old:
+                for file in (DATA, LEARNING):
+                    clear_candidate_marker(file)
+                atomic_code(old)
             run('systemctl', 'start', SERVICE)
-            wait_healthy()
+            wait_healthy(); learning_healthy()
         raise
     print(json.dumps({'status':'beginner_catalogue_updated','storage':'SQLite','account_json_migrated':False,'backup':str(backup),'public_https_verified':False,'frontend_sync':'capability-gated'}))
 

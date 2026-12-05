@@ -44,6 +44,8 @@ jobs:
           npm test
           npm run validate
           npm run validate:exercises
+          git fetch --depth=1 origin 7b3373f30446459a2b41b84643fc6a086ab3f50b
+          python3 tests/crash-recovery.test.py
           python3 tests/installer.test.py
           python3 tests/upgrade-learning.test.py
           sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/upgrade-beginner.test.py
