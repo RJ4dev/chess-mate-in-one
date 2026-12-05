@@ -1,6 +1,8 @@
 import http from 'node:http';
 import { isIP } from 'node:net';
-import { open, mkdir, readFile, rename, unlink, lstat, realpath } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { constants } from 'node:fs';
+import { link, open, mkdir, readFile, rename, unlink, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
@@ -60,6 +62,11 @@ function validDatabase(data) {
     return true;
   } catch { return false; }
 }
+async function publishFile(temporary, file) {
+  await rename(temporary, file);
+  const dir = await open(path.dirname(file), 'r');
+  try { await dir.sync(); } finally { await dir.close(); }
+}
 async function atomicWrite(file, content) {
   const temporary = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
   let handle;
@@ -67,9 +74,7 @@ async function atomicWrite(file, content) {
     handle = await open(temporary, 'wx', 0o600);
     await handle.writeFile(content);
     await handle.sync(); await handle.close(); handle = undefined;
-    await rename(temporary, file);
-    const dir = await open(path.dirname(file), 'r');
-    try { await dir.sync(); } finally { await dir.close(); }
+    await publishFile(temporary, file);
   } finally {
     await handle?.close();
     await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -84,6 +89,36 @@ async function boundedRead(file) {
   if (!validDatabase(data)) throw new Error('Invalid database contents.');
   return { source, data };
 }
+// Keep the kernel lock on a stable inode across restarts. The second name
+// excludes older servers that use O_EXCL and only understand ".lock".
+async function lockStore(file) {
+  const anchor = file + '.flock', marker = file + '.lock';
+  const handle = await open(anchor, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const inode = await handle.stat({ bigint: true });
+    if (!inode.isFile() || (inode.mode & 0o077n) || inode.uid !== BigInt(process.getuid()) || inode.size !== 0n)
+      throw Error('Invalid private storage lock.');
+    // fd 3 shares the parent's open file description; the helper exits
+    // immediately and Node retains the lock until close or process death.
+    const result = spawnSync('/usr/bin/flock', ['-n', '-E', '75', '3'], {
+      stdio: ['ignore', 'ignore', 'inherit', handle.fd],
+    });
+    if (result.error) throw result.error;
+    if (result.status === 75) throw Error('Storage lock held by another writer.');
+    if (result.status !== 0) throw Error('Cannot acquire kernel storage lock.');
+    try { await link(anchor, marker); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const previous = await lstat(marker, { bigint: true });
+      if (previous.dev !== inode.dev || previous.ino !== inode.ino)
+        throw Error('Legacy or unknown storage lock remains; inspect while stopped.');
+    }
+    return async () => {
+      try { await unlink(marker); } finally { await handle.close(); }
+    };
+  } catch (error) { await handle.close(); throw error; }
+}
+
 async function openStore(dataFile) {
   if (!path.isAbsolute(dataFile)) throw new Error('DATA_FILE must be an absolute private path outside the repository.');
   await mkdir(path.dirname(dataFile), { recursive: true, mode: 0o700 });
@@ -91,12 +126,8 @@ async function openStore(dataFile) {
   if (inside(REPO, path.join(dir, path.basename(dataFile)))) throw new Error('DATA_FILE must be outside the repository.');
   if ((await lstat(dir)).mode & 0o077) throw new Error('Database directory must have mode 0700.');
   dataFile = path.join(dir, path.basename(dataFile));
-  let lock;
-  try { lock = await open(`${dataFile}.lock`, 'wx', 0o600); }
-  catch (error) { if (error.code === 'EEXIST') throw new Error('Database lock exists; another process may already be running.'); throw error; }
-  const release = async () => { await lock.close(); await unlink(`${dataFile}.lock`); };
+  const release = await lockStore(dataFile);
   try {
-    await lock.writeFile(`${process.pid}\n`); await lock.sync();
     let source, data;
     try { ({ source, data } = await boundedRead(dataFile)); }
     catch (error) {
@@ -105,7 +136,7 @@ async function openStore(dataFile) {
       try { await lstat(`${dataFile}.bak`); throw new Error('Invalid missing database with existing backup.'); }
       catch (backupError) { if (backupError.code !== 'ENOENT') throw backupError; }
       data = { version: 1, players: [] }; source = JSON.stringify(data);
-      await atomicWrite(`${dataFile}.bak`, source); await atomicWrite(dataFile, source);
+      await atomicWrite(dataFile, source); await atomicWrite(`${dataFile}.bak`, source);
     }
     let failed = false;
     return {
@@ -204,23 +235,40 @@ async function openLearningStore(file) {
   const dir = await realpath(path.dirname(file));
   file = path.join(dir, path.basename(file));
   if (inside(REPO, file) || ((await lstat(dir)).mode & 0o077)) throw new Error('Learning database needs a private directory outside the repository.');
-  const lock = await open(`${file}.lock`, 'wx', 0o600);
+  const unlock = await lockStore(file);
   let db;
-  const release = async () => { try { db?.close(); } finally { await lock.close(); await unlink(`${file}.lock`); } };
+  const release = async () => { try { db?.close(); } finally { await unlock(); } };
   try {
-    await lock.writeFile(`${process.pid}\n`); await lock.sync();
-    let existing = true;
-    try { const stat = await lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) || stat.size > MAX_BYTES) throw Error('Invalid learning file.'); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; existing = false; const f = await open(file, 'wx', 0o600); await f.close(); }
     const { DatabaseSync } = await import('node:sqlite');
+    let existing;
+    try { existing = await lstat(file); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (existing) {
+      if (!existing.isFile() || (existing.mode & 0o077) || existing.size > MAX_BYTES) throw Error('Invalid learning file.');
+    } else {
+      // Publish only a complete schema. Killing the first startup must not
+      // leave an empty primary that looks like an unknown existing database.
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      const handle = await open(temporary, 'wx', 0o600);
+      try {
+        const initial = new DatabaseSync(temporary, { allowExtension: false });
+        try {
+          initial.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+            BEGIN IMMEDIATE; PRAGMA application_id=1128813140; PRAGMA user_version=1;
+            CREATE TABLE achievements(player TEXT NOT NULL, exercise TEXT NOT NULL, assisted INTEGER NOT NULL DEFAULT 0, independent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(player,exercise));
+            CREATE TABLE events(player TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(player,id));
+            COMMIT;`);
+        } finally { initial.close(); }
+        await handle.sync();
+        await publishFile(temporary, file);
+      } finally {
+        await handle.close();
+        await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      }
+    }
     db = new DatabaseSync(file, { allowExtension: false });
-    if (existing && (db.prepare('PRAGMA application_id').get().application_id !== 1128813140 || db.prepare('PRAGMA user_version').get().user_version !== 1)) throw Error('Unknown learning database schema; refusing to overwrite.');
+    if (db.prepare('PRAGMA application_id').get().application_id !== 1128813140 || db.prepare('PRAGMA user_version').get().user_version !== 1) throw Error('Unknown learning database schema; refusing to overwrite.');
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000; PRAGMA max_page_count=16384;');
-    if (!existing) db.exec(`BEGIN IMMEDIATE;
-      PRAGMA application_id=1128813140; PRAGMA user_version=1;
-      CREATE TABLE achievements(player TEXT NOT NULL, exercise TEXT NOT NULL, assisted INTEGER NOT NULL DEFAULT 0, independent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(player,exercise));
-      CREATE TABLE events(player TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(player,id));
-      COMMIT;`);
     if (db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw Error('Corrupt learning database.');
     const get = player => {
       const achievements = {};
@@ -373,7 +421,7 @@ export async function startBackend({ dataFile, learningFile, allowedOrigin, host
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const app = await startBackend({ dataFile: process.env.DATA_FILE, learningFile: process.env.LEARNING_FILE, allowedOrigin: process.env.ALLOWED_ORIGIN, host: process.env.HOST || '127.0.0.1', port: process.env.PORT === undefined ? 8787 : Number(process.env.PORT), trustProxyLoopback: process.env.TRUST_PROXY_LOOPBACK === '1' });
-    console.log(`Leaderboard listening on ${process.env.HOST || '127.0.0.1'}:${app.port}`);
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { app.close().then(() => process.exit(0), () => process.exit(1)); });
+    console.log(`Leaderboard listening on ${process.env.HOST || '127.0.0.1'}:${app.port}`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

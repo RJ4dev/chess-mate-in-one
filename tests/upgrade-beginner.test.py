@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -39,6 +40,19 @@ class ExistingSQLiteUpgrade(unittest.TestCase):
         patches={'NODE':str(node),'CODE':code,'DATA':data,'LEARNING':db,'UNIT':unit,'DROP':drop,'OLD_HASH':hashlib.sha256(old).hexdigest(),'BACKUP_ROOT':root/'backups'}
         import contextlib
         with contextlib.ExitStack() as stack:
+            # Hosted CI also runs this fixture as root. On developer machines
+            # model ownership only for the synthetic root installation paths.
+            if os.getuid() != 0:
+                root_owned = {unit, code, drop, code.parent, drop.parent.parent, node.parent, drop.parent}
+                stat_path = Path.stat
+                def fixture_stat(path, **kwargs):
+                    info = stat_path(path, **kwargs)
+                    if path not in root_owned:
+                        return info
+                    fields = list(info)
+                    fields[4] = 0  # stat_result.st_uid
+                    return os.stat_result(fields)
+                stack.enter_context(patch.object(Path, 'stat', fixture_stat))
             for name,value in patches.items():stack.enter_context(patch.object(u,name,value,create=True))
             stack.enter_context(patch.object(u,'run',side_effect=run))
             stack.enter_context(patch.object(u,'leaderboard',return_value=[]))

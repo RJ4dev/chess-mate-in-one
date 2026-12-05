@@ -187,6 +187,7 @@ def preflight(args):
         raise InstallError("linux_root_required", "Run this installer as root on the target Linux VPS.")
     if not Path("/run/systemd/system").is_dir():
         raise InstallError("systemd_required", "A running systemd host is required.")
+    secure_path("/usr/bin/flock", executable=True)
     node = executable("node", "missing_node")
     version = run([node, "--version"]).stdout.strip()
     match = re.fullmatch(r"v(\d+)\.\d+\.\d+", version)

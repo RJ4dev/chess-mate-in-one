@@ -7,6 +7,7 @@ Account data is never rewritten by this updater. SQLite is created by the
 existing unprivileged service. Failed health checks restore code and drop-in.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -80,8 +81,30 @@ def wait_healthy():
 
 def learning_healthy():
     with LOCAL.open('http://127.0.0.1:8787/capabilities', timeout=5) as response:
-        if json.load(response).get('learning') != {'enabled':True,'contentVersion':1}:
+        learning = json.load(response).get('learning', {})
+        if learning.get('enabled') is not True or learning.get('contentVersion') != 1:
             raise ValueError('SQLite learning capability is not enabled.')
+
+def clear_candidate_marker(file):
+    # Only after systemctl stop. Never create or unlink the stable anchor.
+    marker = Path(str(file) + '.lock')
+    if not os.path.lexists(marker):
+        return
+    anchor = Path(str(file) + '.flock')
+    if not os.path.lexists(anchor):
+        raise ValueError('Legacy storage lock remains after stop.')
+    fd = os.open(anchor, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or info.st_uid != file.parent.stat().st_uid or info.st_size
+                or not os.path.samestat(info, marker.lstat())):
+            raise ValueError('Unknown storage lock remains after stop.')
+        marker.unlink()
+    finally:
+        os.close(fd)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -111,6 +134,7 @@ def main():
     for parent in (CODE.parent, DROP.parent.parent, Path(NODE).parent):
         if parent.is_symlink() or parent.stat().st_uid != 0 or parent.stat().st_mode & 0o022: raise ValueError('Unsafe root-owned installation directory.')
     if DROP.parent.exists() and (DROP.parent.is_symlink() or DROP.parent.stat().st_uid != 0 or DROP.parent.stat().st_mode & 0o022): raise ValueError('Unsafe drop-in directory.')
+    run('/usr/bin/flock', '--version')
     run(NODE, '--input-type=module', '-e', "import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync(':memory:');d.close();")
     url = f'https://raw.githubusercontent.com/RJ4dev/chess-mate-in-one/{args.source_commit}/backend/server.mjs'
     with urllib.request.urlopen(url, timeout=20) as response: source = verify_digest(response.read(131073), args.source_sha256)
@@ -125,7 +149,7 @@ def main():
     stopped = False
     try:
         run('systemctl', 'stop', SERVICE); stopped = True
-        if Path(str(DATA)+'.lock').exists(): raise ValueError('Ranking lock remains after stop; refusing to delete it.')
+        if os.path.lexists(str(DATA)+'.lock'): raise ValueError('Ranking lock remains after stop; refusing to delete it.')
         shutil.copy2(DATA, backup/'players.json'); (backup/'players.json').chmod(0o600)
         (backup/'server.mjs').write_bytes(old); (backup/'server.mjs').chmod(0o600)
         (backup/'service.unit').write_bytes(UNIT.read_bytes()); (backup/'service.unit').chmod(0o600)
@@ -141,7 +165,10 @@ def main():
     except BaseException:
         if stopped:
             run('systemctl', 'stop', SERVICE)
-            atomic_code(old)
+            if CODE.read_bytes() != old:
+                for file in (DATA, DATA.parent/'learning.sqlite'):
+                    clear_candidate_marker(file)
+                atomic_code(old)
             if DROP.exists() and DROP.read_text() == DROP_TEXT: DROP.unlink()
             run('systemctl', 'daemon-reload'); run('systemctl', 'start', SERVICE)
             wait_healthy()
