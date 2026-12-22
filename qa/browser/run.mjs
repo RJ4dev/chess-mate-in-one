@@ -1,3 +1,4 @@
+import {pawnBattleAcceptance} from './pawn-battle.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile, mkdir, writeFile} from 'node:fs/promises';
@@ -273,6 +274,7 @@ try {
 
   if (!process.argv.includes('--preflight')) for (const entry of ['/dist/', '/index.html']) {
     await menuSectionsAcceptance({origin, entry, scenario, login});
+    await pawnBattleAcceptance({origin,entry,scenario,release,login});
     await scenario(origin, entry, 'real automatic legal reply', async page => {
       await release(page);
       await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();

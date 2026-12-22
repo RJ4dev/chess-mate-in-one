@@ -25,7 +25,7 @@ export async function menuSectionsAcceptance({origin, entry, scenario, login}) {
     }
     await page.locator('#home-back').click();
     await page.locator('#choose-practice').click();
-    assert.deepEqual(await cards.locator('strong').allTextContents(), ['Мат за один ход', 'Найди шах', 'Спаси короля']);
+    assert.deepEqual(await cards.locator('strong').allTextContents(), ['Мат за один ход', 'Найди шах', 'Спаси короля', 'Пешечный бой', 'Пешечный бой вдвоём']);
     await page.locator('#choose-mate').click();
     assert.equal(await page.locator('#hearts').isVisible(), true);
     await page.locator('#exit-button').click();
