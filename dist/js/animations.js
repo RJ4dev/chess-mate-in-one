@@ -22,7 +22,7 @@ export function createAnimations({enabled=()=>true,reduced=()=>false,motionEnabl
           job.cancelled = cancelled;
           jobs.delete(job);
           for (const cleanup of cleanups.reverse()) cleanup();
-          resolve();
+          resolve(!cancelled);
         },
         animate(element,keyframes,options) {
           if (job.cancelled || typeof element?.animate !== 'function') return Promise.resolve();

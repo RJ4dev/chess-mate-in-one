@@ -3,7 +3,7 @@ import {SETUP_LESSON} from './setup-challenge.js';
 import {Chess} from './chess.js';
 import {pieceSvg,pieceNames,icon} from './pieces.js';
 import {kingGuide} from './king-guide.js';
-import {exerciseById,solutions} from './exercises.js';
+import {exerciseById,solutions,usesSquareAnswer} from './exercises.js';
 import {LESSONS,lessonById,CONTENT_VERSION} from './curriculum.js';
 import {beginLesson,nextStep,retryStep,markHelp,animateAnswer} from './lesson-engine.js';
 import {recordLearning,rememberHelp,mergeLearning} from './learning-progress.js';
@@ -26,18 +26,19 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   progress.resume=next.phase==='finished'?null:{lessonId:lessonState.lessonId,index:next.index,seed};
   persist();
  }
- function board(){
-  const s=lessonState,e=exercise(),fen=['review','feedback','finished'].includes(s.phase)&&s.result?.fenAfter?s.result.fenAfter:e.fen;
-  const study=e.positionKind==='boardStudy',chess=study?null:new Chess(fen),legal=!study&&selected&&active()?chess.moves({square:selected,verbose:true}).map(m=>m.to):[];
+ function board(intermediate){
+  const s=lessonState,e=exercise(),fen=intermediate?.fen||(['review','feedback','finished'].includes(s.phase)&&s.result?.fenAfter?s.result.fenAfter:e.fen);
+  const study=e.positionKind==='boardStudy',chess=study?null:new Chess(fen),legal=!usesSquareAnswer(e)&&selected&&active()?chess.moves({square:selected,verbose:true}).map(m=>m.to):[];
   const studyPieces=study&&e.goal==='placePiece'&&(s.phase==='finished'||s.phase==='review'&&s.result?.correct)?{...e.pieces,[s.result?.square||e.answers[0]]:e.placePiece}:e.pieces;
-  const guide=study?{kind:'none'}:kingGuide(fen),crosses=new Set(guide.kind==='mate'||guide.kind==='stalemate'?guide.blocked:[]),move=s.result?.move;
+  const guide=study?{kind:'none'}:kingGuide(fen),crosses=new Set(guide.kind==='mate'||guide.kind==='stalemate'?guide.blocked:[]),move=intermediate?.move||s.result?.reply||s.result?.move||e.previousMove;
   const rescueSquare=e.goal==='savePiece'?(move?.from===e.threatenedSquare?move.to:e.threatenedSquare):null;
   const restore=doc.activeElement?.dataset.square;
   let html='';
   for(let rank=8;rank>=1;rank--)for(let file=0;file<8;file++){
    const sq=String.fromCharCode(97+file)+rank,raw=study?studyPieces[sq]:null,p=study?(raw?{type:raw.toLowerCase(),color:raw===raw.toUpperCase()?'w':'b'}:null):chess.get(sq),feminine=p&&['r','p'].includes(p.type),color=p?.color==='w'?(feminine?'белая':'белый'):(feminine?'чёрная':'чёрный');
-   const classes=['square',(file+rank)%2?'dark':'',p?'has-piece':'',sq===selected?'selected':'',legal.includes(sq)?'target':'',move?.from===sq?'last-move last-from':move?.to===sq?'last-move last-to':study&&s.result?.correct&&s.result.square===sq?'last-move last-to':'',chess&&p?.type==='k'&&p.color===chess.turn()&&chess.isCheck()?'king-check':''].filter(Boolean).join(' ');
-   html+=`<button class="${classes}" data-square="${sq}" aria-label="${sq}, ${p?color+' '+pieceNames[p.type]:'пустая клетка'}${e.targetSquare===sq?', цель задания':rescueSquare===sq?', спасаемая фигура':''}" aria-pressed="${sq===selected}" tabindex="${sq===focus?0:-1}">${p?pieceSvg(p.type,p.color):''}${(e.targetSquare===sq||rescueSquare===sq)&&['demo','playing','feedback'].includes(s.phase)?'<span class="lesson-goal" aria-hidden="true">★</span>':''}${crosses.has(sq)?'<span class="blocked-cross" aria-hidden="true">×</span>':''}${file===0?`<span class="coordinate rank-label">${rank}</span>`:''}${rank===1?`<span class="coordinate file-label">${String.fromCharCode(97+file)}</span>`:''}</button>`;
+   const candidate=e.candidates?.includes(sq)&&['demo','playing','feedback'].includes(s.phase);
+   const classes=['square',candidate?'protection-candidate':'',(file+rank)%2?'dark':'',p?'has-piece':'',sq===selected?'selected':'',legal.includes(sq)?'target':'',move?.from===sq?'last-move last-from':move?.to===sq?'last-move last-to':usesSquareAnswer(e)&&s.result?.correct&&s.result.square===sq?'last-move last-to':'',chess&&p?.type==='k'&&p.color===chess.turn()&&chess.isCheck()?'king-check':''].filter(Boolean).join(' ');
+   html+=`<button class="${classes}" data-square="${sq}" aria-label="${sq}, ${p?color+' '+pieceNames[p.type]:'пустая клетка'}${e.targetSquare===sq?', цель задания':rescueSquare===sq?', спасаемая фигура':candidate?', отмеченная фигура':''}" aria-pressed="${sq===selected}" tabindex="${sq===focus?0:-1}">${p?pieceSvg(p.type,p.color):''}${(e.targetSquare===sq||rescueSquare===sq)&&['demo','playing','feedback'].includes(s.phase)?'<span class="lesson-goal" aria-hidden="true">★</span>':''}${crosses.has(sq)?'<span class="blocked-cross" aria-hidden="true">×</span>':''}${file===0?`<span class="coordinate rank-label">${rank}</span>`:''}${rank===1?`<span class="coordinate file-label">${String.fromCharCode(97+file)}</span>`:''}</button>`;
   }
   $('board').innerHTML=html;$('board').classList.toggle('paused-board',paused());
   if(restore)$('board').querySelector(`[data-square="${restore}"]`)?.focus({preventScroll:true});
@@ -50,9 +51,10 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   const shared=collaborative(),study=e.positionKind==='boardStudy';
   doc.body.classList.toggle('is-board-study',study);
   doc.body.classList.toggle('is-piece-safety',e.goal==='savePiece');
+  doc.body.classList.toggle('is-exchange-lesson',e.syncGroup==='exchange-v1');
   $('repeat-voice').hidden=shared||!voiceEnabled()||!!lessonById(s.lessonId,seed).textOnly;
   board();
-  $('board-label').textContent=paused()?'Пауза':study?'Белые снизу · чёрные сверху':new Chess(e.fen).turn()==='w'?'Ход белых':'Ход чёрных';
+  $('board-label').textContent=paused()?'Пауза':study?'Белые снизу · чёрные сверху':new Chess(s.result?.reply?s.result.fenAfter:e.fen).turn()==='w'?'Ход белых':'Ход чёрных';
   $('motif').textContent=lesson.title;
   $('round-label').textContent=`${s.lessonId.startsWith('mini-')?'ПРАКТИКА':'УРОК'} · ${Math.min(s.index+1,s.steps.length)} ИЗ ${s.steps.length}`;
   $('steps').innerHTML=s.steps.map((_,i)=>`<span class="step ${i<s.index?'done':i===s.index?'current':''}"></span>`).join('');
@@ -61,7 +63,7 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   $('mission-tag').textContent=stage==='show'?'СМОТРИМ ВМЕСТЕ':stage==='guided'?'ПРОБУЕМ ВМЕСТЕ':stage==='independent'?'ПОПРОБУЙ САМ':'ПРАКТИКУЕМСЯ';
   if(shared)$('mission-tag').textContent=s.phase==='finished'?'СЕМЕЙНАЯ ГЛАВА':familyTurn(s.index);
   $('earned').hidden=true;$('defense-button').hidden=true;
-  $('solution-button').hidden=!(hintShown&&s.phase==='playing');$('solution-button').textContent=e.goal==='placePiece'?'Поставить фигуру':study?'Показать клетку':'Показать ход';
+  $('solution-button').hidden=!(hintShown&&s.phase==='playing');$('solution-button').textContent=e.goal==='placePiece'?'Поставить фигуру':usesSquareAnswer(e)?'Показать клетку':'Показать ход';
   $('hint-button').hidden=false;$('hint-button').disabled=!active();$('hint-dots').textContent=hintShown?'●':'○';
   $('hint-text').hidden=!(hintShown&&s.phase==='playing');$('hint-text').textContent=e.hint||lesson.hint||(e.goal==='save'?'Можно уйти, взять нападающую фигуру или закрыть линию. Точки — законные ходы.':'Выбрана одна подходящая фигура. Найди клетку, откуда она нападёт на короля.');
   $('pause-button').disabled=s.phase==='finished';$('training-button').hidden=true;
@@ -90,13 +92,19 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   $('primary-button').hidden=!button;$('primary-button').innerHTML=button+' '+icon('arrow');$('primary-button').disabled=busy;
   $('mission-note').textContent=lesson.textOnly?'Здесь учимся с текстовыми подсказками. Можно ошибаться и пробовать снова.':'Можно ошибаться и пробовать снова. Учебные задания не меняют рейтинг.';
   if(shared)$('mission-note').textContent='Передавайте устройство по очереди. Помогать друг другу можно. Это семейное участие, без личных звёзд и значков.';
-  $('board-caption').textContent=paused()?'Пауза':e.goal==='placePiece'?(s.phase==='demo'?'Нажми «Покажи пример»: сначала посмотрим вместе.':s.phase==='feedback'?'Нажми «Попробовать снова», затем выбери клетку.':['review','finished'].includes(s.phase)?'Фигура на месте. Рассмотри, что получилось.':'Нажми на пустое начальное место показанной фигуры.'):e.goal==='savePiece'&&['review','finished','feedback'].includes(s.phase)?'Посмотри на позицию и объяснение. Продолжить можно кнопкой под ним.':e.goal==='savePiece'?'Звёздочка — фигура, которую нужно спасти. Нажми на свою фигуру, затем на клетку.':study?'Нажми на одну подходящую клетку. Фигуры здесь не передвигаются.':busy?'Фигура делает ход…':selected?'Выбери клетку с точкой':s.phase==='demo'?'Сначала посмотрим, затем попробуешь ты':s.phase==='review'?'Посмотри, что изменилось на доске':'Нажми на свою фигуру, затем на клетку';
+  $('board-caption').textContent=paused()?'Пауза':e.goal==='placePiece'?(s.phase==='demo'?'Нажми «Покажи пример»: сначала посмотрим вместе.':s.phase==='feedback'?'Нажми «Попробовать снова», затем выбери клетку.':['review','finished'].includes(s.phase)?'Фигура на месте. Рассмотри, что получилось.':'Нажми на пустое начальное место показанной фигуры.'):e.goal==='savePiece'&&['review','finished','feedback'].includes(s.phase)?'Посмотри на позицию и объяснение. Продолжить можно кнопкой под ним.':e.goal==='savePiece'?'Звёздочка — фигура, которую нужно спасти. Нажми на свою фигуру, затем на клетку.':study?'Нажми на одну подходящую клетку. Фигуры здесь не передвигаются.':e.goal==='identifyProtection'?'Нажми на одну из отмеченных фигур.':busy?'Фигура делает ход…':selected?'Выбери клетку с точкой':s.phase==='demo'?'Сначала посмотрим, затем попробуешь ты':s.phase==='review'?'Посмотри, что изменилось на доске':'Нажми на свою фигуру, затем на клетку';
  }
  async function answer(value){
   if(busy||blocked()||paused())return;
   const before=lessonState,isCurrent=gate.begin();busy=true;
-  await animateAnswer(before,value?{kind:exercise().positionKind==='boardStudy'?'square':'move',value}:null,{
-   animate:move=>animations.move({from:$('board').querySelector(`[data-square="${move.from}"]`),to:$('board').querySelector(`[data-square="${move.to}"]`),board:$('board'),move}),isCurrent,
+  const committed=await animateAnswer(before,value?{kind:usesSquareAnswer(exercise())?'square':'move',value}:null,{
+   animate:(move,fen,previous)=>{
+    if(fen){
+     board({fen,move:previous});
+     $('board-label').textContent=move.color==='w'?'Ход белых':'Ход чёрных';
+    }
+    return animations.move({from:$('board').querySelector(`[data-square="${move.from}"]`),to:$('board').querySelector(`[data-square="${move.to}"]`),board:$('board'),move});
+   },isCurrent,
    onCommit:next=>{
     // Sync may finish while a piece is in flight. Judge assistance against the
     // latest facts before giving praise or recording a completed answer.
@@ -112,11 +120,14 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
     render();
    }
   });
-  if(isCurrent())busy=false;
+  if(isCurrent()){
+   busy=false;
+   if(!committed&&exercise().goal==='simpleExchange'){selected=null;render(true);}
+  }
  }
  return {
   get textOnly(){return assembling||collaborative()||!!lessonById(lessonState?.lessonId,seed)?.textOnly;},
-  render,cancel(){if(assembling){setup.cancel();return;}gate.cancel();busy=false;if(promotion&&isCurrent()){promotion={...promotion};render(true);}},
+  render,cancel(){if(assembling){setup.cancel();return;}const restoreBoard=busy&&exercise().goal==='simpleExchange'&&isCurrent();gate.cancel();busy=false;if(restoreBoard){selected=null;board();$('board-label').textContent=new Chess(exercise().fen).turn()==='w'?'Ход белых':'Ход чёрных';}if(promotion&&isCurrent()){promotion={...promotion};render(true);}},
   reset(){assembling=false;setup.reset();gate.cancel();busy=false;promotion=null;lessonState=null;progress=store().get();selected=null;},
   refreshProgress(){if(assembling){setup.refreshProgress();return;}progress=store().get();if(lessonState&&lessonState.phase!=='finished')protectSeen();},
   start(id,resume){
@@ -128,7 +139,7 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   async square(sq){
    if(assembling){setup.square(sq);return;}
    if(!active())return;focus=sq;
-   if(exercise().positionKind==='boardStudy'){await answer(sq);return;}
+   if(usesSquareAnswer(exercise())){await answer(sq);return;}
    const c=new Chess(exercise().fen),p=c.get(sq);
    if(p?.color===c.turn()){selected=selected===sq?null:sq;tone('select');render();return;}
    if(!selected){toast(c.turn()==='w'?'Выбери белую фигуру.':'Выбери чёрную фигуру.');return;}
@@ -144,8 +155,8 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
    if(lessonState.phase==='finished'){home();return;}
    if(lessonState.phase==='review'){lessonState=nextStep(lessonState);hintShown=false;selected=null;if(lessonState.phase!=='finished')protectSeen();saveCursor();render();}
   },
-  hint(){if(assembling){setup.hint();return;}if(!active())return;lessonState=markHelp(lessonState);progress=rememberHelp(progress,exercise().id);saveCursor();hintShown=true;selected=solutions(exercise())[0]?.slice(0,2)||null;render();tone('hint');},
+  hint(){if(assembling){setup.hint();return;}if(!active())return;lessonState=markHelp(lessonState);progress=rememberHelp(progress,exercise().id);saveCursor();hintShown=true;selected=usesSquareAnswer(exercise())?null:solutions(exercise())[0]?.slice(0,2)||null;render();tone('hint');},
   showSolution(){if(assembling){setup.showSolution();return;}if(active()){lessonState=markHelp(lessonState);void answer(null);}},
-  clearSelection(){if(assembling){setup.clearSelection();return;}promotion=null;selected=null;render();}
+  clearSelection(){if(assembling){setup.clearSelection();return;}if(busy&&exercise().goal==='simpleExchange')return;promotion=null;selected=null;render();}
  };
 }

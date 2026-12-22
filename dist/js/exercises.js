@@ -3,6 +3,7 @@ import {Chess,uci} from './chess.js';
 import {SPECIAL_EXERCISES} from './special-exercises.js';
 import {BEGINNER_EXERCISES} from './beginner-exercises.js';
 import {BOARD_EXERCISES} from './board-exercises.js';
+import {EXCHANGE_EXERCISES} from './exchange-exercises.js';
 import {SAFETY_EXERCISES} from './safety-exercises.js';
 
 // Rotation with colour exchange keeps the rule and introduces play as Black.
@@ -31,9 +32,18 @@ const seeds=[
 const prompts={check:'Сделай ход с шахом чужому королю.',save:'Твой король под шахом. Найди любой способ спасти его.',mate:'Поставь мат за один ход.'};
 const skills={check:'give-check',save:'escape-check',mate:'mate-one'};
 export const EXERCISES=seeds.flatMap(([goal,familyId,fen])=>['w','b'].map(color=>({id:`${goal}-${familyId}-${color}`,goal,familyId,skillId:skills[goal],positionKind:'legalChess',fen:color==='w'?fen:opposite(fen),prompt:prompts[goal]}))).concat(BEGINNER_EXERCISES,SPECIAL_EXERCISES,BOARD_EXERCISES);
-EXERCISES.push(...SAFETY_EXERCISES,SETUP_EXERCISE);
+EXERCISES.push(...SAFETY_EXERCISES,SETUP_EXERCISE,...EXCHANGE_EXERCISES);
 export const exerciseById=id=>EXERCISES.find(e=>e.id===id);
+export const usesSquareAnswer = exercise => exercise.positionKind==='boardStudy'||exercise.goal==='identifyProtection';
+const isSquare = value => typeof value==='string'&&/^[a-h][1-8]$/.test(value);
 export function judgeSquare(exercise,value){
+ if(exercise.goal==='identifyProtection'){
+  const chess=new Chess(exercise.fen),valid=isSquare(value);
+  const correct=valid&&exercise.candidates.includes(value)&&
+   chess.isAttacked(value,chess.turn())===exercise.protectedPiece;
+  return {correct,kind:correct?'correct':valid?'wrong':'illegal',square:valid?value:null,
+   text:correct?exercise.explanation:'Посмотри на две отмеченные фигуры. '+exercise.hint};
+ }
  if(exercise.positionKind!=='boardStudy'||!['square','placePiece'].includes(exercise.goal))throw Error('Unsupported position kind');
  const valid=typeof value==='string'&&/^[a-h][1-8]$/.test(value),correct=valid&&exercise.answers.includes(value)&&(exercise.goal!=='placePiece'||!exercise.pieces[value]);
  return {correct,kind:correct?'correct':valid?'wrong':'illegal',square:valid?value:null,...(correct&&exercise.goal==='placePiece'?{piece:exercise.placePiece}:{}),text:correct?exercise.explanation:'Посмотри ещё раз. '+exercise.hint};
@@ -41,11 +51,20 @@ export function judgeSquare(exercise,value){
 
 export function judgeMove(exercise,value){
  if(exercise.positionKind!=='legalChess')throw Error('Unsupported position kind');
- if(!['check','save','mate','move','savePiece'].includes(exercise.goal))throw Error('Unknown exercise goal');
+ if(!['check','save','mate','move','savePiece','replyCapture','simpleExchange'].includes(exercise.goal))throw Error('Unknown exercise goal');
  const chess=new Chess(exercise.fen),underCheck=chess.isCheck();
  let move;
  try{if(typeof value!=='string'||!/^([a-h][1-8]){2}[qrbn]?$/.test(value))throw Error();move=chess.move({from:value.slice(0,2),to:value.slice(2,4),promotion:value[4]||'q'});}catch{
   return {correct:false,kind:'illegal',text:underCheck?'Этот ход не спасает короля или фигура так не ходит. Короля нельзя оставлять под шахом.':'Эта фигура так не ходит или наш король оказался бы под шахом. Попробуй другую клетку.'};
+ }
+ if(exercise.goal==='replyCapture'||exercise.goal==='simpleExchange'){
+  const exchange=exercise.goal==='simpleExchange';
+  const correct=!!move.captured&&(exchange?uci(move)===exercise.moves[0]:move.to===exercise.previousMove.to);
+  const fenAfterMove=chess.fen();
+  const reply=correct&&exchange?chess.move({from:exercise.moves[1].slice(0,2),to:exercise.moves[1].slice(2,4)}):null;
+  return {correct,kind:correct?'correct':'wrong',move,uci:uci(move),fenAfter:chess.fen(),
+   ...(reply?{reply,fenAfterMove}:{}),
+   text:correct?exercise.explanation:exchange?'Этот ход возможен. Найди взятие, после которого соперник сможет взять в ответ.':'Это законный ход. Для ответа возьми на клетке последнего взятия.'};
  }
  if(exercise.goal==='savePiece'){
   const square=move.from===exercise.threatenedSquare?move.to:exercise.threatenedSquare,piece=chess.get(square);
@@ -62,6 +81,7 @@ export function judgeMove(exercise,value){
 }
 export function solutions(exercise){
  if(exercise.positionKind==='boardStudy')return [...exercise.answers];
+ if(exercise.goal==='identifyProtection')return exercise.candidates.filter(square=>judgeSquare(exercise,square).correct).sort();
  if(exercise.positionKind!=='legalChess')throw Error('Unsupported position kind');
  return new Chess(exercise.fen).moves({verbose:true}).map(uci).filter(value=>judgeMove(exercise,value).correct).sort();
 }

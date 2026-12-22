@@ -30,9 +30,31 @@ for(const e of EXERCISES){
   assert.equal(e.syncGroup,'safety-v1');assert.equal(c.get(e.threatenedSquare)?.color,turn);assert.notEqual(c.get(e.threatenedSquare).type,'k');
   assert(c.isAttacked(e.threatenedSquare,turn==='w'?'b':'w'),`No threat: ${e.id}`);
  }
+ if(e.syncGroup==='exchange-v1'){
+  if(e.goal==='identifyProtection'){
+   assert.equal(new Set(e.candidates).size,2,e.id);
+   for(const sq of e.candidates)assert.equal(c.get(sq)?.color,turn,e.id);
+   assert.equal(e.candidates.filter(sq=>c.isAttacked(sq,turn)===e.protectedPiece).length,1,e.id);
+   for(const sq of e.candidates)assert.equal(judgeSquare(e,sq).correct,c.isAttacked(sq,turn)===e.protectedPiece,e.id);
+   continue;
+  }
+  if(e.goal==='replyCapture'){
+   const previous=new Chess(e.previousFen);
+   const move=previous.move({from:e.previousMove.from,to:e.previousMove.to});
+   assert(move.captured,e.id);assert.equal(previous.fen(),e.fen,e.id);
+  }else{
+   assert.equal(e.goal,'simpleExchange',e.id);
+   const line=new Chess(e.fen);
+   const [first,reply]=e.moves.map(value=>line.move({from:value.slice(0,2),to:value.slice(2,4)}));
+   assert(first.captured&&reply.captured,e.id);
+   assert.equal(first.piece,first.captured,e.id);
+   assert.equal(reply.to,first.to,e.id);
+   assert.equal(reply.captured,first.piece,e.id);
+  }
+ }
  let correct=0;
  for(const move of c.moves({verbose:true})){
-  c.move(move);const expected=e.goal==='savePiece'?!c.isAttacked(move.from===e.threatenedSquare?move.to:e.threatenedSquare,c.turn()):e.goal==='move'?move.to===e.targetSquare&&(!e.requiredPiece||move.piece===e.requiredPiece)&&(!e.requireCapture||!!move.captured):e.goal==='save'||(e.goal==='check'?c.isCheck():c.isCheckmate());c.undo();
+  c.move(move);const expected=e.goal==='savePiece'?!c.isAttacked(move.from===e.threatenedSquare?move.to:e.threatenedSquare,c.turn()):e.goal==='replyCapture'?!!move.captured&&move.to===e.previousMove.to:e.goal==='simpleExchange'?!!move.captured&&uci(move)===e.moves[0]:e.goal==='move'?move.to===e.targetSquare&&(!e.requiredPiece||move.piece===e.requiredPiece)&&(!e.requireCapture||!!move.captured):e.goal==='save'||(e.goal==='check'?c.isCheck():c.isCheckmate());c.undo();
   assert.equal(judgeMove(e,uci(move)).correct,expected,`${e.id} ${uci(move)}`);if(expected)correct++;
  }
  assert(correct>0,`No solution: ${e.id}`);

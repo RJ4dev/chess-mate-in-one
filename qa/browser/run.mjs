@@ -16,6 +16,7 @@ import {blackPawnsAcceptance} from './black-pawns.mjs';
 import {setupChallengeAcceptance} from './setup-challenge.mjs';
 import {setupReentryAcceptance} from './setup-reentry.mjs';
 import {computerLevelsAcceptance} from './computer-levels.mjs';
+import {exchangeAcceptance} from './exchanges.mjs';
 import {masterSafetyAcceptance} from './master-safety.mjs';
 import {motionAcceptance} from './motion.mjs';
 
@@ -365,6 +366,7 @@ try {
     await motionAcceptance({origin,entry,scenario,release});
     await computerLevelsAcceptance({origin,entry,scenario,release,login});
     await masterSafetyAcceptance({origin,entry,scenario,release,login});
+    await exchangeAcceptance({origin,entry,scenario});
   }
   report.status = 'passed';
 } catch (error) {
