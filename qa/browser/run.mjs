@@ -19,6 +19,7 @@ import {computerLevelsAcceptance} from './computer-levels.mjs';
 import {exchangeAcceptance} from './exchanges.mjs';
 import {masterSafetyAcceptance} from './master-safety.mjs';
 import {motionAcceptance} from './motion.mjs';
+import {menuSectionsAcceptance} from './menu-sections.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const resultsDir = fileURLToPath(new URL('./results/', import.meta.url));
@@ -122,7 +123,7 @@ async function verifyLegalReply(page, key = gameKey('a')) {
   assert.match(await page.locator(`[data-square="${value.moves[1].slice(2, 4)}"]`).getAttribute('aria-label'), /чёрн/);
 }
 async function pending(page) {
-  await page.locator('#choose-computer').click();
+  await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
   await move(page, 'e2e4');
   await page.waitForFunction(() => window.__qaTimerGate.queued > 0, null, {polling: 50});
   await movesAre(page, 1);
@@ -178,6 +179,8 @@ async function scenario(origin, entry, name, run, options = {}) {
   const seed = {...fixture, ...options.seed};
   const allowedLearning = (options.learningProfiles || []).map(id => `player:qa-${id}:mate-learning-v1`);
   if(options.guestLearning)allowedLearning.push('mate-learning-v1');
+  const allowedMiniGames = (options.miniGameProfiles || []).map(id => `player:qa-${id}:mini-game:mate-learning-v1`);
+  const mutableStores = [...allowedLearning, ...allowedMiniGames];
   const remoteLearning = {version: 1, achievements: {}, completed: [], seen: [], resume: null};
   // Installed on the context BEFORE any page/navigation; no production forwarding.
   await context.route('**/*', async route => {
@@ -223,11 +226,11 @@ async function scenario(origin, entry, name, run, options = {}) {
   report.scenarios.push(result);
   try {
     await page.goto(origin + entry);
-    await page.locator('#choose-computer').waitFor();
+    await page.locator('#choose-chess').waitFor();
     await run(page, context, {events, mocked});
     const protectedStores = await page.evaluate(allowed => Object.fromEntries(Object.keys(localStorage)
-      .filter(k => /mate-(one-progress|learning)-v1$/.test(k) && !allowed.includes(k)).sort().map(k => [k, localStorage.getItem(k)])), allowedLearning);
-    const expectedStores = Object.fromEntries(Object.entries(seed).filter(([k]) => /mate-(one-progress|learning)-v1$/.test(k) && !allowedLearning.includes(k)).sort());
+      .filter(k => /mate-(one-progress|learning)-v1$/.test(k) && !allowed.includes(k)).sort().map(k => [k, localStorage.getItem(k)])), mutableStores);
+    const expectedStores = Object.fromEntries(Object.entries(seed).filter(([k]) => /mate-(one-progress|learning)-v1$/.test(k) && !mutableStores.includes(k)).sort());
     assert.deepEqual(protectedStores, expectedStores, 'existing rewards/learning facts changed');
     for (const key of allowedLearning) {
       const after = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
@@ -269,9 +272,10 @@ try {
   console.log('PASS preflight loopback + headed Chromium + native hidden/visible');
 
   if (!process.argv.includes('--preflight')) for (const entry of ['/dist/', '/index.html']) {
+    await menuSectionsAcceptance({origin, entry, scenario, login});
     await scenario(origin, entry, 'real automatic legal reply', async page => {
       await release(page);
-      await page.locator('#choose-computer').click();
+      await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       await move(page, 'e2e4'); await movesAre(page, 2); await verifyLegalReply(page);
       assert.equal(await text(page, 'total-stars'), '123');
     });
@@ -309,34 +313,34 @@ try {
     });
     await scenario(origin, entry, 'exit cannot repaint a different mode', async page => {
       await pending(page); await page.locator('#exit-button').click();
-      await page.locator('#choose-local').click();
+      await page.locator('#choose-chess').click(); await page.locator('#choose-local').click();
       assert.match(await text(page, 'round-label'), /0 ПОЛУХОДОВ/);
       await staleCannotChange(page);
       assert.equal(await page.locator('[data-square="e2"]').getAttribute('aria-label'), 'e2, белая пешка');
-      await page.locator('#exit-button').click(); await page.locator('#choose-computer').click();
+      await page.locator('#exit-button').click(); await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       await movesAre(page, 2); await verifyLegalReply(page);
     });
     await scenario(origin, entry, 'profile switch isolates both saved games and late work', async page => {
       await pending(page); await login(page, 'b');
-      await page.locator('#choose-computer').click();
+      await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       assert.match(await text(page, 'round-label'), /2 ПОЛУХОДОВ/);
       assert.equal(await text(page, 'total-stars'), '456');
       await staleCannotChange(page);
       assert.deepEqual((await saved(page, gameKey('b'))).moves, ['d2d4', 'g8f6']);
       assert.deepEqual((await saved(page)).moves, ['e2e4']);
       await login(page, 'a'); await page.evaluate(() => window.__qaTimerGate.hold());
-      await page.locator('#choose-computer').click();
+      await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       await page.waitForFunction(() => window.__qaTimerGate.queued > 0, null, {polling: 50});
       await movesAre(page, 1); await release(page); await movesAre(page, 2);
       await verifyLegalReply(page);
       assert.deepEqual((await saved(page, gameKey('b'))).moves, ['d2d4', 'g8f6']);
     });
     await scenario(origin, entry, 'reload restores pending and completed computer turn', async page => {
-      await pending(page); await page.reload(); await page.locator('#choose-computer').click();
+      await pending(page); await page.reload(); await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       await page.waitForFunction(() => window.__qaTimerGate.queued > 0, null, {polling: 50});
       await movesAre(page, 1); await release(page); await movesAre(page, 2); await verifyLegalReply(page);
       const completed = await saved(page);
-      await page.reload(); await page.locator('#choose-computer').click();
+      await page.reload(); await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       assert.deepEqual(await saved(page), completed);
       assert.equal(await text(page, 'board-label'), 'Ход белых');
       await page.waitForTimeout(200);
@@ -344,13 +348,13 @@ try {
       assert.deepEqual(await saved(page), completed);
     });
     await scenario(origin, entry, 'local and computer games remain separate', async page => {
-      await release(page); await page.locator('#choose-computer').click();
+      await release(page); await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       await move(page, 'e2e4'); await movesAre(page, 2);
       const completed = await saved(page);
-      await page.locator('#exit-button').click(); await page.locator('#choose-local').click();
+      await page.locator('#exit-button').click(); await page.locator('#choose-chess').click(); await page.locator('#choose-local').click();
       await move(page, 'a2a4');
       assert.deepEqual((await saved(page, 'player:qa-a:mate-local-party-v1')).moves, ['a2a4']);
-      await page.locator('#exit-button').click(); await page.locator('#choose-computer').click();
+      await page.locator('#exit-button').click(); await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();
       assert.deepEqual(await saved(page), completed);
       assert.equal(await page.locator('[data-square="a2"]').getAttribute('aria-label'), 'a2, белая пешка');
     });

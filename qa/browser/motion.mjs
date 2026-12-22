@@ -7,14 +7,14 @@ const settled=page=>page.waitForFunction(()=>!document.querySelector('[data-move
 async function endpoints(page,from,to){assert.equal(await page.locator('#board .last-from').getAttribute('data-square'),from);assert.equal(await page.locator('#board .last-to').getAttribute('data-square'),to);}
 export async function motionAcceptance({origin,entry,scenario,release}){
  await scenario(origin,entry,'motion: computer pause, visible flights, locked input and persistent last move',async page=>{
-  await release(page);await page.locator('#choose-computer').click();await rawMove(page,'e2e4');
+  await release(page);await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();await rawMove(page,'e2e4');
   await page.locator('[data-move-flight]').waitFor();
   const timing=await page.locator('[data-move-flight]').evaluate(el=>el.getAnimations()[0].effect.getTiming());assert.ok(Math.abs(timing.duration-500)<10,String(timing.duration));assert.equal(timing.easing,'linear');
   await page.locator('[data-square="e7"]').click();await page.locator('[data-square="e5"]').click();assert.equal((await storage(page,computerKey)).moves.length,1);
   await settled(page);assert.equal((await storage(page,computerKey)).moves.length,1);await endpoints(page,'e2','e4');
   await page.locator('[data-move-flight]').waitFor();await settled(page);await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).moves.length===2,computerKey);
   const last=(await storage(page,computerKey)).moves[1];await endpoints(page,last.slice(0,2),last.slice(2,4));assert.match(await page.locator('#board-caption').innerText(),/Последний ход/);
-  await page.reload();await page.locator('#choose-computer').click();await endpoints(page,last.slice(0,2),last.slice(2,4));
+  await page.reload();await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();await endpoints(page,last.slice(0,2),last.slice(2,4));
  },{seed:{'mate-in-one-experience-v1':JSON.stringify(prefs)}});
 
  const cases=[
@@ -27,7 +27,7 @@ export async function motionAcceptance({origin,entry,scenario,release}){
   ['en passant',['e2e4','a7a6','e4e5','d7d5'],'e5d6','d6','белая пешка']
  ];
  for(const [name,moves,move,to,piece] of cases)await scenario(origin,entry,'motion: '+name,async page=>{
-  await page.locator('#choose-local').click();await rawMove(page,move);
+  await page.locator('#choose-chess').click(); await page.locator('#choose-local').click();await rawMove(page,move);
   if(move.length===5)await page.locator(`[data-promotion="${move[4]}"]`).click();
   await page.locator('[data-move-flight]').first().waitFor();
   if(name.includes('castle'))assert.equal(await page.locator('[data-move-flight]').count(),2);
@@ -43,13 +43,13 @@ export async function motionAcceptance({origin,entry,scenario,release}){
 
  await scenario(origin,entry,'motion: speed and disable settings survive reload without changing board geometry',async page=>{
   await page.locator('#menu-button').click();await page.locator('#settings-button').click();await page.locator('#move-speed').selectOption('2');await page.locator('#move-animation-button').click();await page.locator('#close-modal').click();
-  await page.reload();await page.locator('#choose-local').click();await rawMove(page,'e2e4');await settled(page);await endpoints(page,'e2','e4');
+  await page.reload();await page.locator('#choose-chess').click(); await page.locator('#choose-local').click();await rawMove(page,'e2e4');await settled(page);await endpoints(page,'e2','e4');
   assert.equal(await page.locator('[data-move-flight]').count(),0);const p=await storage(page,'mate-in-one-experience-v1');assert.equal(p.moveAnimation,false);assert.equal(p.moveSpeed,2);
   await page.locator('#menu-button').click();await page.locator('#settings-button').click();await page.locator('#move-animation-button').click();await page.locator('#close-modal').click();await rawMove(page,'e7e5');
   await page.locator('[data-move-flight]').waitFor();assert.ok(Math.abs(await page.locator('[data-move-flight]').evaluate(el=>el.getAnimations()[0].effect.getTiming().duration)-1000)<20);
   await page.setViewportSize({width:700,height:320});await settled(page);await endpoints(page,'e7','e5');await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight);
  },{seed:{'mate-in-one-experience-v1':JSON.stringify(prefs)}});
  await scenario(origin,entry,'motion: reduced movement retains last endpoints without a flight',async page=>{
-  await page.locator('#choose-local').click();await rawMove(page,'e2e4');await settled(page);assert.equal(await page.locator('[data-move-flight]').count(),0);await endpoints(page,'e2','e4');
+  await page.locator('#choose-chess').click(); await page.locator('#choose-local').click();await rawMove(page,'e2e4');await settled(page);assert.equal(await page.locator('[data-move-flight]').count(),0);await endpoints(page,'e2','e4');
  },{reducedMotion:true,seed:{'mate-in-one-experience-v1':JSON.stringify(prefs)}});
 }

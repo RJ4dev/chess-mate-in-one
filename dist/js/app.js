@@ -80,13 +80,36 @@ let roundId=createRoundId(),state=createRound(pick()),toastTimer,lastSaveSucceed
 const clock=new ActiveClock();
 const learningStores=new Map();
 function learningStore(){const id=session?.player.id||'';if(!learningStores.has(id))learningStores.set(id,createLearningStore(scopedStorage));return learningStores.get(id);}
-let familyActive=false;
+let familyActive=false,miniGameActive=false;
+const miniGameStores=new Map();
+function courseProgress(){
+ const progress=learningStore().get();
+ return progress.resume?.lessonId.startsWith('mini-')?{...progress,resume:null}:progress;
+}
+function miniGameStore(){
+ const id=session?.player.id||'';
+ if(!miniGameStores.has(id)){
+  const storage=scopedStorage;
+  const store=createLearningStore({
+   getItem:key=>storage.getItem('mini-game:'+key),
+   setItem:(key,value)=>storage.setItem('mini-game:'+key,value)
+  });
+  const legacy=learningStore().get().resume;
+  let hasSavedMiniGame=true;
+  try{hasSavedMiniGame=storage.getItem('mini-game:mate-learning-v1')!=null;}catch{}
+  if(!hasSavedMiniGame&&legacy?.lessonId.startsWith('mini-')){
+   store.save({...store.get(),resume:legacy});
+  }
+  miniGameStores.set(id,store);
+ }
+ return miniGameStores.get(id);
+}
 const familyStores=new Map();
 function familyStore(){const id=session?.player.id||'';if(!familyStores.has(id))familyStores.set(id,createFamilyStore(scopedStorage));return familyStores.get(id);}
 let learningSync;
 const localParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='local',blocked:()=>mode!=='local'||overlayOpen()||document.hidden,paused:()=>paused,toast,animations});
 const computerParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='computer',blocked:()=>mode!=='computer'||overlayOpen()||document.hidden,paused:()=>paused,toast,opponent:(fen,options)=>chooseComputerMove(fen,{...options,level:experience.computerLevel}),opponentName:()=>COMPUTER_LEVELS.find(l=>l.id===experience.computerLevel).name,storageKey:'mate-computer-party-v1',animations});
-const learning=createLearningUI({doc:document,store:()=>familyActive?familyStore():learningStore(),animations,blocked:()=>mode!=='learn'||overlayOpen()||document.hidden,paused:()=>paused,toast,tone,home:()=>showHome(),narrate:text=>coach.say(text),voiceEnabled:()=>coach.enabled,isCurrent:()=>mode==='learn',collaborative:()=>familyActive,confirmSetupRestart,onProgress:()=>{if(!familyActive)void learningSync?.run();}});
+const learning=createLearningUI({doc:document,store:()=>familyActive?familyStore():miniGameActive?miniGameStore():learningStore(),animations,blocked:()=>mode!=='learn'||overlayOpen()||document.hidden,paused:()=>paused,toast,tone,home:()=>showHome(miniGameActive?'practice':undefined),narrate:text=>coach.say(text),voiceEnabled:()=>coach.enabled,isCurrent:()=>mode==='learn',collaborative:()=>familyActive,confirmSetupRestart,onProgress:()=>{if(!familyActive&&!miniGameActive)void learningSync?.run();}});
 learningSync=createLearningSync({getSession:()=>session,getStore:learningStore,client:ranking,onChange:()=>updateLearningStatus(),onMerged:()=>{learning.refreshProgress();if(mode==='home')renderHome();}});
 let homeView='modes';
 const originalModeCards=$('mode-cards').innerHTML;
@@ -96,36 +119,53 @@ function updateProfile(){
 }
 function showHome(view='modes'){
  cancelAction();clock.pause();if(mode==='play'&&state.answers.length)settle();
- familyActive=false;
+ familyActive=false;miniGameActive=false;
  closeMenu(false);if($('modal').open)closeModal();
  $('repeat-voice').hidden=true;mode='home';$('computer-level').hidden=true;homeView=view;paused=false;document.body.classList.add('is-home');document.body.classList.remove('is-learning');$('mode-home').hidden=false;
- renderHome();updateProfile();$('mode-title').focus({preventScroll:true});
+ if(learningStore().get().resume?.lessonId.startsWith('mini-'))miniGameStore();
+ renderHome();$('mode-home').scrollTop=0;updateProfile();$('mode-title').focus({preventScroll:true});
 }
 function renderHome(){
- const p=learningStore().get(),cards=$('mode-cards'),suggestion=recommendLesson(p);
+ const p=courseProgress(),cards=$('mode-cards'),suggestion=recommendLesson(p);
  $('learning-next').hidden=!['lessons','quest'].includes(homeView);
  const nextLesson=lessonById(suggestion.lessonId,suggestion.resume?.seed);
  $('learning-next-button').textContent=(suggestion.kind==='continue'?'Продолжим: ':suggestion.kind==='review'?'Повторим: ':'Попробуем: ')+nextLesson.title;
  $('learning-next-reason').textContent=({continue:'Продолжи с сохранённого шага на этом устройстве.',practice:'Продолжим практику: здесь другие позиции той же темы.',next:'Короткое занятие без спешки. Остальные главы тоже доступны.',review:'Все главы отмечены пройденными. Можно спокойно повторить знакомую тему.'})[suggestion.kind];
- $('learning-next-button').onclick=()=>{const next=recommendLesson(learningStore().get());startLearning(next.lessonId,next.resume);};
+ $('learning-next-button').onclick=()=>{const next=recommendLesson(courseProgress());startLearning(next.lessonId,next.resume);};
  $('mode-home').dataset.view=homeView;
- $('mode-title').textContent=homeView==='quest'?'Карта приключения':homeView==='lessons'?'Учимся шахматам':homeView==='practice'?'Выбери мини-игру':'Во что сыграем?';
+ $('mode-title').textContent=homeView==='quest'?'Карта приключения':homeView==='lessons'?'Учимся шахматам':homeView==='chess'?'Играть в шахматы':homeView==='practice'?'Мини-игры':'Во что сыграем?';
  $('home-copy').textContent=homeView==='lessons'?'Начни с доски или выбери уже знакомую тему':homeView==='quest'?'Любую главу можно повторить':'Короткие задания без спешки';
  $('home-back').hidden=homeView==='modes';
- $('continue-learning').hidden=!p.resume||homeView==='practice';
+ $('continue-learning').hidden=!p.resume||['chess','practice'].includes(homeView);
  if(p.resume)$('continue-learning').textContent='Продолжить: '+lessonById(p.resume.lessonId,p.resume.seed).title;
  updateLearningStatus();
  if(homeView==='modes'){
-  cards.innerHTML=originalModeCards;updateComputerDescription();
-  $('choose-family').onclick=showFamily;
+  cards.innerHTML=originalModeCards;
+  $('choose-learning').onclick=()=>showHome('lessons');
+  $('choose-chess').onclick=()=>showHome('chess');
+  $('choose-practice').onclick=()=>showHome('practice');
+ }else if(homeView==='chess'){
+  cards.replaceChildren($('chess-cards').content.cloneNode(true));
+  updateComputerDescription();
   $('choose-computer').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='computer';$('computer-level').hidden=false;paused=false;document.body.classList.add('is-learning');computerParty.start();updateProfile();};
   $('choose-local').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='local';paused=false;document.body.classList.add('is-learning');localParty.start();updateProfile();};
-  $('choose-learning').onclick=()=>showHome('lessons');$('choose-quest').onclick=()=>showHome('quest');$('choose-mate').onclick=()=>{leaveHome();newRound();};$('choose-practice').onclick=()=>showHome('practice');
  }else if(homeView==='practice'){
-  cards.innerHTML=[['mini-check','Найди шах','Напади на короля любым правильным ходом','♜'],['mini-save','Спаси короля','Уйди, возьми нападающего или закрой линию','♔']].map(([id,title,text,symbol])=>`<button class="mode-card" data-lesson="${id}"><span class="mode-symbol" aria-hidden="true">${symbol}</span><span><strong>${title}</strong><small>${text}</small></span><span aria-hidden="true">→</span></button>`).join('');
+  cards.replaceChildren($('mini-game-cards').content.cloneNode(true));
+  $('choose-mate').onclick=()=>{leaveHome();newRound();};
+  for(const button of cards.querySelectorAll('[data-mini-game]')){
+   button.onclick=()=>{
+    const id=button.dataset.miniGame,resume=miniGameStore().get().resume;
+    startLearning(id,resume?.lessonId===id?resume:undefined,false,true);
+   };
+  }
  }else{
   const groups=homeView==='quest'?[...BEGINNER_WORLDS,...WORLDS]:[...BEGINNER_WORLDS,{title:'Уже знаю ходы фигур',lessonIds:LESSONS.filter(l=>!l.textOnly).map(l=>l.id)}];
   cards.innerHTML=groups.map(w=>`<div class="world-group"><h2>${w.title}</h2>${w.lessonIds.map(id=>{const l=lessonById(id);return `<button class="mode-card" data-lesson="${id}"><span class="mode-symbol" aria-hidden="true">${p.completed.includes(id)?'✓':'♙'}</span><span><strong>${l.title}</strong><small>${p.completed.includes(id)?'Занятие пройдено · можно повторить':(l.id==='board-assemble'?'32 фигуры · можно продолжить позже':l.steps.length+' шага · '+(l.textOnly?'текстовые подсказки':'без потери сердечек'))}</small></span><span aria-hidden="true">→</span></button>`;}).join('')}</div>`).join('');
+  if(homeView==='lessons'){
+   cards.prepend($('learning-cards').content.cloneNode(true));
+   $('choose-quest').onclick=()=>showHome('quest');
+   $('choose-family').onclick=showFamily;
+  }
  }
  cards.querySelectorAll('[data-lesson]').forEach(b=>b.onclick=()=>startLearning(b.dataset.lesson));
 }
@@ -145,8 +185,8 @@ function chooseSetupAttempt(){
  $('setup-new').onclick=()=>confirmSetupRestart(()=>{if(owner===learningStore())startLearning('board-assemble',false);},()=>{if(owner===learningStore())chooseSetupAttempt();else showHome();});
  $('setup-home').onclick=()=>showHome();
 }
-function startLearning(id,resume,shared=false){if(id==='board-assemble'&&resume===undefined&&!shared&&learningStore().get().resume?.lessonId===id){chooseSetupAttempt();return;}cancelAction();clock.pause();if(mode==='play'&&state.answers.length)settle();closeMenu(false);closeModal();familyActive=shared;leaveHome();mode='learn';paused=false;document.body.classList.add('is-learning');learning.start(id,resume);updateProfile();}
-$('home-back').onclick=()=>showHome();$('continue-learning').onclick=()=>{const resume=learningStore().get().resume;if(resume)startLearning(resume.lessonId,resume);};
+function startLearning(id,resume,shared=false,miniGame=false){if(id==='board-assemble'&&resume===undefined&&!shared&&learningStore().get().resume?.lessonId===id){chooseSetupAttempt();return;}cancelAction();clock.pause();if(mode==='play'&&state.answers.length)settle();closeMenu(false);closeModal();familyActive=shared;miniGameActive=miniGame;leaveHome();mode='learn';paused=false;document.body.classList.add('is-learning');learning.start(id,resume);updateProfile();}
+$('home-back').onclick=()=>showHome(homeView==='quest'?'lessons':undefined);$('continue-learning').onclick=()=>{const resume=courseProgress().resume;if(resume)startLearning(resume.lessonId,resume);};
 const lessons=[
  {id:'lesson-check',fen:'k7/8/2K5/8/8/8/8/1R6 w - - 0 1',mateMovesUci:['b1a1'],motif:'rook',title:'Сначала — шах',text:'Нажми на ладью b1, затем на клетку a1.',after:'Шах! Но ещё не мат.',why:'Король может уйти на b8. Посмотри на его защиту.'},
  {id:'lesson-mate',fen:'k7/2K5/8/8/8/8/8/1R6 w - - 0 1',mateMovesUci:['b1a1'],motif:'rook',title:'Теперь — мат!',text:'Наш король стал ближе. Снова передвинь ладью с b1 на a1.',after:'Получилось! Это мат.',why:'Ладья дала шах. Наш король закрыл выходы. Чёрному королю не спастись!'},
@@ -354,13 +394,13 @@ function showFamily(){
 function showHow(){modal(`<div class="modal-eyebrow">ТРИ МАЛЕНЬКИХ ШАГА</div><h2 class="modal-title" id="modal-title">Давай найдём мат!</h2><div class="modal-copy"><p><strong>1. Найди шах.</strong> Какая фигура может напасть на короля?</p><p><strong>2. Проверь выходы.</strong> Может ли король убежать, взять фигуру или закрыться?</p><p><strong>3. Если спасения нет — это мат!</strong></p><p>Точки показывают, куда ходит выбранная фигура. Подсказки не отнимают сердечки.</p></div><button class="primary-button" id="start-lesson">Попробуем вместе ${icon('arrow')}</button><p class="keyboard-note">Клавиатура: стрелки — клетка; Enter — выбрать; Esc — отменить выбор.</p>`);$('start-lesson').onclick=()=>{closeModal();startLesson();};}
 function showAlbum(){const studyBadges=learningBadges(learningStore().get());modal(`<div class="modal-eyebrow">ШАХМАТНЫЙ ИССЛЕДОВАТЕЛЬ</div><h2 class="modal-title" id="modal-title">Моя коллекция</h2><p class="modal-copy">У тебя <strong>${session?session.player.stars:progress.stars}</strong> звёзд и <strong>${progress.solved.length}</strong> разных решённых задач.</p><h3>За матовые задачи</h3><div class="modal-badges">${badges.map(b=>`<div class="badge-item ${progress.badges.includes(b.id)?'unlocked':''}"><span class="badge-medal">${icon(b.icon)}</span><span><strong>${b.name}</strong><br>${progress.badges.includes(b.id)?'Награда твоя!':b.description}</span></div>`).join('')}</div><h3>За учебные занятия</h3><p class="modal-copy">Открыто <strong>${studyBadges.filter(b=>b.unlocked).length} из ${studyBadges.length}</strong>. Значки отмечают пройденные занятия. Учиться с помощью тоже можно!</p><div class="modal-badges">${studyBadges.map(b=>`<div class="badge-item ${b.unlocked?'unlocked':''}"><span class="badge-medal" aria-hidden="true">${icon(b.unlocked?'check':'star')}</span><span><strong>${b.name}</strong><br>${b.unlocked?'Значок твой! ':''}Занятия: ${b.done} из ${b.total}${b.unlocked?'':'. Пройди '+(b.total===1?'занятие':'оба занятия')+', чтобы открыть значок.'}</span></div>`).join('')}</div><p class="modal-copy">Пропуск дней ничего не отнимает. Награды за матовые задачи и список решённых задач — на этом устройстве. Учебные значки следуют за сохранённым прогрессом занятий; ориентация доски, расстановка, спасение фигур и особые ходы пока сохраняются только здесь. Учебные значки не добавляют звёзд в рейтинг.</p>`);}
 function showParents(){
- const report=parentProgress(learningStore().get()),next=lessonById(report.next.lessonId,report.next.resume?.seed);
+ const report=parentProgress(courseProgress()),next=lessonById(report.next.lessonId,report.next.resume?.seed);
  const family=familyStore().get(),familyDone=['check','defense','mate'].filter(id=>family.completed.includes(id)).length;
  updateLearningStatus();
  modal(`<div class="modal-eyebrow">СПОКОЙНОЕ ОБУЧЕНИЕ</div><h2 class="modal-title" id="modal-title">Взрослым: учебный прогресс</h2><p id="parent-profile" class="modal-copy"></p><div class="modal-copy"><p>Личных занятий пройдено: <strong>${report.completed} из ${report.total}</strong>. Прохождение может быть с помощью; оно само по себе не подтверждает самостоятельное знание.</p><p>Семейных глав вместе: <strong>${familyDone} из 3</strong>. Это отдельное участие на этом устройстве, без личных наград.</p><h3>Что попробовать дальше</h3><p>${report.next.kind==='continue'?'Можно продолжить сохранённое занятие.':report.next.kind==='review'?'Все занятия отмечены пройденными. Предлагается спокойное повторение.':report.next.kind==='practice'?'Продолжим практику на других позициях знакомой темы.':'Предлагается следующее непройденное занятие базового маршрута.'} Это предложение: взрослый может выбрать другую тему.</p></div><button class="primary-button" id="parent-next">${report.next.kind==='continue'?'Продолжить: ':report.next.kind==='review'?'Повторить: ':'Попробовать: '}${next.title}</button><button class="secondary-button" id="parent-catalogue">Выбрать другую тему</button><details class="modal-copy"><summary>Отметки по всем занятиям (${report.total})</summary><p>Считаются задания после общего примера. «Без помощи» — сохранённые самостоятельные решения. «С поддержкой» включает подсказку, показ решения, повтор знакомой позиции или попытку после ошибки. У одного задания могут быть обе отметки в разных попытках. Это история работы, а не оценка способностей.</p>${report.lessons.map(l=>`<p><strong>${l.title}</strong> — ${l.completed?'пройдено':'ещё не завершено'}<br>Без помощи: ${l.independent} из ${l.total}. С поддержкой: ${l.assisted} из ${l.total}.</p>`).join('')}</details><details class="modal-copy"><summary>Об игре и сохранении</summary><p>Начать можно с доски и ходов фигур в «Обучении». Дальше доступны шах, защита, мат и особые ходы. При необходимости читайте короткие объяснения ребёнку. Для игры с близким есть семейные главы и партия вдвоём.</p><p>В режиме «Мат за один ход»: 5 задач и 3 общие попытки. Невозможный ход не штрафуется, подсказки не отнимают сердечки. Ограничения времени нет. В тренировке сердечки и очки не расходуются. 200 проверенных матовых позиций; проверка работает в браузере. Рекламы и покупок нет.</p><p>Имя и PIN открывают существующий профиль на другом устройстве. Звёзды за завершённые раунды сохраняются на сервере. Личные матовые значки, решённые задачи и партии — в этом браузере. Семейное участие и продолжение уроков тоже местные; незавершённый матовый раунд после закрытия страницы начнётся заново.</p><p>Один спокойный раунд лучше гонки за звёздами. Обсудите, почему выбранный ход помогает, и предложите похожую новую позицию.</p></details><p id="parent-storage" class="modal-copy"></p><p class="keyboard-note">Данные на момент открытия окна. Для другого игрока войдите в его профиль кнопкой имени вверху.</p>`);
  $('parent-profile').textContent='Текущий игрок: '+(session?.player.name||'Гость')+'. Показаны только его личные отметки.';
  $('parent-storage').textContent=$('learning-status').textContent;
- $('parent-next').onclick=()=>{const suggestion=recommendLesson(learningStore().get());startLearning(suggestion.lessonId,suggestion.resume);};
+ $('parent-next').onclick=()=>{const suggestion=recommendLesson(courseProgress());startLearning(suggestion.lessonId,suggestion.resume);};
  $('parent-catalogue').onclick=()=>showHome('lessons');
 }
 
@@ -385,7 +425,7 @@ function switchPlayer(value){
  cancelAction();clock.pause();session=value;
  try{if(value)storage?.setItem('mate-player-session',JSON.stringify(value));else storage?.removeItem('mate-player-session');}catch{toast('Вход сохранится только до закрытия страницы.');}
  scopedStorage=playerStorage(storage,session?.player.id);progress=loadProgress(scopedStorage);mode='ready';state=createRound(pick());roundId=createRoundId();selected=null;defenseShown=false;solutionView=null;paused=false;
- familyActive=false;learning.reset();closeModal();showHome();void flushScores();void learningSync.run();
+ familyActive=false;miniGameActive=false;learning.reset();closeModal();showHome();void flushScores();void learningSync.run();
 }
 async function showRanking(){
  modal('<h2 id="modal-title" class="modal-title">Рейтинг игроков</h2><p id="ranking-status" class="modal-copy" role="status">Загружаем звёзды…</p><ol id="ranking-list" class="ranking-list"></ol>',true);
