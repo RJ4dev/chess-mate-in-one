@@ -27,18 +27,27 @@
   <main>
    <section id="mode-home" class="mode-home" aria-labelledby="mode-title" hidden>
     <div class="home-heading"><span class="eyebrow">МАЛЕНЬКИЕ ШАХМАТНЫЕ ПРИКЛЮЧЕНИЯ</span><h1 id="mode-title" tabindex="-1">Во что сыграем?</h1><p id="home-copy">Выбери своё приключение</p><div class="companion-line"><span id="home-companion-icon" aria-hidden="true"></span><span>Твой спутник: <strong id="home-companion-name"></strong></span></div></div>
+    <button id="home-back" class="secondary-button" hidden>← Назад</button>
     <div id="learning-next" class="learning-next" hidden><p class="small-label">ТВОЙ СЛЕДУЮЩИЙ ШАГ</p><button id="learning-next-button" class="secondary-button"></button><p id="learning-next-reason" class="home-note"></p></div>
     <div id="mode-cards" class="mode-cards">
-     <button class="mode-card mode-learn" id="choose-learning"><span class="mode-symbol" aria-hidden="true">♙</span><span><strong>Обучение</strong><small>Ходы фигур, шах и мат</small></span><span aria-hidden="true">→</span></button>
-     <button class="mode-card mode-quest" id="choose-quest"><span class="mode-symbol" aria-hidden="true">⚑</span><span><strong>Квест</strong><small>Выбери главу приключения</small></span><span aria-hidden="true">→</span></button>
-     <button class="mode-card mode-mate" id="choose-mate"><span class="mode-symbol" aria-hidden="true">♜</span><span><strong>Мат за один ход</strong><small>Любимая игра · звёзды и рейтинг</small></span><span aria-hidden="true">→</span></button>
-     <button class="mode-card mode-practice" id="choose-practice"><span class="mode-symbol" aria-hidden="true">✦</span><span><strong>Мини-игры</strong><small>Найди шах или спаси короля</small></span><span aria-hidden="true">→</span></button>
+     <button class="mode-card mode-learn" id="choose-learning"><span class="mode-symbol" aria-hidden="true">♙</span><span><strong>Учиться</strong><small>Ходы фигур, шах и мат</small></span><span aria-hidden="true">→</span></button>
+     <button class="mode-card" id="choose-chess"><span class="mode-symbol" aria-hidden="true">♞</span><span><strong>Играть в шахматы</strong><small>С компьютером или вдвоём</small></span><span aria-hidden="true">→</span></button>
+     <button class="mode-card mode-practice" id="choose-practice"><span class="mode-symbol" aria-hidden="true">✦</span><span><strong>Мини-игры</strong><small>Мат за один ход, шах и защита</small></span><span aria-hidden="true">→</span></button>
+    </div>
+    <template id="chess-cards">
      <button class="mode-card" id="choose-local"><span class="mode-symbol" aria-hidden="true">♔</span><span><strong>Партия вдвоём</strong><small>На одном устройстве · без рейтинга</small></span><span aria-hidden="true">→</span></button>
      <button class="mode-card" id="choose-computer"><span class="mode-symbol" aria-hidden="true">♞</span><span><strong>Против компьютера</strong><small id="computer-description">Ученик · ты играешь белыми</small></span><span aria-hidden="true">→</span></button>
+    </template>
+    <template id="mini-game-cards">
+     <button class="mode-card mode-mate" id="choose-mate"><span class="mode-symbol" aria-hidden="true">♜</span><span><strong>Мат за один ход</strong><small>Любимая игра · звёзды и рейтинг</small></span><span aria-hidden="true">→</span></button>
+     <button class="mode-card" data-mini-game="mini-check"><span class="mode-symbol" aria-hidden="true">♜</span><span><strong>Найди шах</strong><small>Напади на короля любым правильным ходом</small></span><span aria-hidden="true">→</span></button>
+     <button class="mode-card" data-mini-game="mini-save"><span class="mode-symbol" aria-hidden="true">♔</span><span><strong>Спаси короля</strong><small>Уйди, возьми нападающего или закрой линию</small></span><span aria-hidden="true">→</span></button>
+    </template>
+    <template id="learning-cards">
+     <button class="mode-card mode-quest" id="choose-quest"><span class="mode-symbol" aria-hidden="true">⚑</span><span><strong>Квест</strong><small>Выбери главу приключения</small></span><span aria-hidden="true">→</span></button>
      <button class="mode-card" id="choose-family"><span class="mode-symbol" aria-hidden="true">♡</span><span><strong>Семейная глава</strong><small>Задания по очереди · помощь друг другу</small></span><span aria-hidden="true">→</span></button>
-    </div>
+    </template>
     <button id="continue-learning" class="primary-button" hidden>Продолжить занятие</button>
-    <button id="home-back" class="secondary-button" hidden>Все режимы</button>
     <p class="home-note" id="learning-status">Учимся в своём темпе. Можно играть без регистрации.</p>
    </section>
    <section class="welcome" aria-labelledby="page-title">
