@@ -15,10 +15,25 @@ export async function masterSafetyAcceptance({origin,entry,scenario,release,logi
   assert.equal(await page.locator('#board .last-to').getAttribute('data-square'),last.slice(2,4));await page.reload();await page.locator('#choose-computer').click();assert.deepEqual(await saved(page),game);assert.equal(await page.locator('#motif').innerText(),'Мастер');
   await page.setViewportSize({width:700,height:320});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight);
  },{seed});
- await scenario(origin,entry,'master safety: opening menu interrupts real calculation before level change',async page=>{
-  await pending(page);await heartbeat(page);await release(page);await page.waitForFunction(()=>window.__qaTimerGate.completed>=3&&window.__masterTicks.length>=2);await page.locator('#menu-button').click();await stopHeartbeat(page);assert.deepEqual((await saved(page)).moves,fixture.moves);
-  await page.locator('#settings-button').click();await page.locator('#computer-level').selectOption('beginner');await page.locator('#close-modal').click();await page.waitForFunction(({key,n})=>JSON.parse(localStorage.getItem(key)).moves.length===n,{key:gameKey,n:fixture.moves.length+1});await page.waitForFunction(()=>!document.querySelector('[data-move-flight]'));
-  assert.equal((await saved(page,prefsKey)).computerLevel,'beginner');const c=new Chess(fixture.fen),m=(await saved(page)).moves.at(-1);assert.ok(c.moves({verbose:true}).some(x=>uci(x)===m));
+ await scenario(origin,entry,'master safety: board selector interrupts active Master and uses the new level',async page=>{
+  await pending(page);await release(page);
+  await page.waitForFunction(()=>window.__qaTimerGate.completed>=3);
+  assert.deepEqual((await saved(page)).moves,fixture.moves);
+  // Hold the next yield of the already running Master while the control changes.
+  await page.evaluate(()=>window.__qaTimerGate.hold());
+  await page.waitForFunction(()=>window.__qaTimerGate.queued>0);
+  const completed=await page.evaluate(()=>window.__qaTimerGate.completed);
+  await page.locator('.board-heading #computer-level').selectOption('beginner');
+  assert.deepEqual((await saved(page)).moves,fixture.moves);
+  await release(page);
+  await page.waitForFunction(({key,n})=>JSON.parse(localStorage.getItem(key)).moves.length===n,{key:gameKey,n:fixture.moves.length+1});
+  await page.waitForFunction(()=>!document.querySelector('[data-move-flight]'));
+  const {chooseComputerMove}=await import('../../dist/js/computer.js');
+  const expected=await chooseComputerMove(fixture.fen,{level:'beginner',yieldControl:async()=>{}});
+  assert.notEqual(expected,fixture.expected,'fixture must distinguish the two levels');
+  assert.deepEqual((await saved(page)).moves,[...fixture.moves,expected]);
+  assert.equal((await saved(page,prefsKey)).computerLevel,'beginner');
+  assert.equal(await page.evaluate(()=>window.__qaTimerGate.completed),completed+2,'only the stale callback and new beginner yield may execute');
  },{seed});
  await scenario(origin,entry,'master safety: profile switch cancels active master without altering either game',async page=>{
   await pending(page);await release(page);await page.waitForFunction(()=>window.__qaTimerGate.completed>=3);assert.deepEqual((await saved(page)).moves,fixture.moves);await login(page,'b');assert.deepEqual((await saved(page)).moves,fixture.moves);assert.deepEqual((await saved(page,'player:qa-b:mate-computer-party-v1')).moves,['d2d4','g8f6']);

@@ -48,7 +48,7 @@
 
    <section class="game-layout" aria-label="Шахматная игра">
     <div class="board-section">
-     <div class="board-heading"><div><span class="turn-dot"></span><strong id="board-label">Ход белых</strong></div><span class="motif-pill" id="motif">Ладья и король</span></div>
+     <div class="board-heading"><div><span class="turn-dot"></span><strong id="board-label">Ход белых</strong></div><span class="motif-pill" id="motif">Ладья и король</span><select id="computer-level" class="cosmetic-choice" aria-label="Уровень компьютера" hidden><option value="beginner">Новичок — 5+</option><option value="student" selected>Ученик</option><option value="experienced">Опытный</option><option value="master">Мастер</option></select></div>
      <div class="board-frame"><div id="board" class="board" role="group" aria-label="Шахматная доска. Выберите фигуру, затем клетку."></div></div>
      <div class="board-caption"><button id="exit-button" class="home-button" type="button" aria-label="Выйти на стартовую страницу">← Главная</button><span id="board-caption">Нажми на фигуру, затем на клетку</span><button id="repeat-voice" class="icon-button" hidden disabled type="button" aria-label="Повторить фразу помощника" title="Повторить фразу">🔊</button><button id="pause-button" class="icon-button" aria-label="Пауза" title="Пауза"><span data-icon="pause"></span></button></div>
     </div>
@@ -86,7 +86,6 @@
    <p id="voice-status">Голос Ксении включается отдельно от игровых звуков.</p>
    <button class="setting-button" id="effects-button" aria-pressed="true">Эффекты: вкл</button>
    <button class="setting-button" id="move-animation-button" aria-pressed="true">Движение фигур: вкл</button>
-   <label for="computer-level">Уровень компьютера</label><select id="computer-level" class="cosmetic-choice"><option value="beginner">Новичок — 5+</option><option value="student" selected>Ученик</option><option value="experienced">Опытный</option><option value="master">Мастер</option></select>
    <label for="move-speed">Скорость фигур</label><select id="move-speed" class="cosmetic-choice"><option value="2">Медленно · 2 клетки/с</option><option value="4" selected>Обычно · 4 клетки/с</option><option value="8">Быстро · 8 клеток/с</option></select>
    <label for="appearance-choice">Оформление</label><select id="appearance-choice" class="cosmetic-choice"></select>
    <label for="companion-choice">Твой спутник</label><select id="companion-choice" class="cosmetic-choice"></select>

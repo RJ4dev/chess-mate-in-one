@@ -98,7 +98,7 @@ function showHome(view='modes'){
  cancelAction();clock.pause();if(mode==='play'&&state.answers.length)settle();
  familyActive=false;
  closeMenu(false);if($('modal').open)closeModal();
- $('repeat-voice').hidden=true;mode='home';homeView=view;paused=false;document.body.classList.add('is-home');document.body.classList.remove('is-learning');$('mode-home').hidden=false;
+ $('repeat-voice').hidden=true;mode='home';$('computer-level').hidden=true;homeView=view;paused=false;document.body.classList.add('is-home');document.body.classList.remove('is-learning');$('mode-home').hidden=false;
  renderHome();updateProfile();$('mode-title').focus({preventScroll:true});
 }
 function renderHome(){
@@ -118,7 +118,7 @@ function renderHome(){
  if(homeView==='modes'){
   cards.innerHTML=originalModeCards;updateComputerDescription();
   $('choose-family').onclick=showFamily;
-  $('choose-computer').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='computer';paused=false;document.body.classList.add('is-learning');computerParty.start();updateProfile();};
+  $('choose-computer').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='computer';$('computer-level').hidden=false;paused=false;document.body.classList.add('is-learning');computerParty.start();updateProfile();};
   $('choose-local').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='local';paused=false;document.body.classList.add('is-learning');localParty.start();updateProfile();};
   $('choose-learning').onclick=()=>showHome('lessons');$('choose-quest').onclick=()=>showHome('quest');$('choose-mate').onclick=()=>{leaveHome();newRound();};$('choose-practice').onclick=()=>showHome('practice');
  }else if(homeView==='practice'){
@@ -132,7 +132,7 @@ function renderHome(){
 function updateLearningStatus(){
  $('learning-status').textContent=!learningStore().durable?'Браузер не сохраняет продолжение после закрытия страницы.':learningSync?.status==='synced-all'?'Ходы фигур, шах, защита и мат синхронизированы. Ориентация доски, расстановка, спасение фигур, особые ходы, размены и продолжение — на этом устройстве.':learningSync?.status==='synced'?'Шах, защита и мат синхронизированы. Ходы фигур, ориентация доски, расстановка, спасение фигур, особые ходы, размены и продолжение — на этом устройстве.':learningSync?.status==='syncing'?'Сверяем учебные достижения…':session?'Учебный прогресс на этом устройстве. Серверная синхронизация пока недоступна.':'Гость: учебный прогресс хранится на этом устройстве. Можно играть без регистрации.';
 }
-function leaveHome(){$('mode-home').hidden=true;document.body.classList.remove('is-home');document.body.classList.remove('is-learning','is-board-study','is-exchange-lesson');}
+function leaveHome(){$('computer-level').hidden=true;$('mode-home').hidden=true;document.body.classList.remove('is-home');document.body.classList.remove('is-learning','is-board-study','is-exchange-lesson');}
 function confirmSetupRestart(restart,cancel=closeModal){
  modal('<h2 class="modal-title" id="modal-title">Начать заново?</h2><p class="modal-copy">Незавершённая сборка будет сброшена. Пройденные занятия и достижения сохранятся.</p><button class="primary-button" id="setup-reset-confirm">Сбросить и начать заново</button><button class="secondary-button" id="setup-reset-cancel">Отмена</button>');
  $('setup-reset-confirm').onclick=()=>{closeModal();restart();};$('setup-reset-cancel').onclick=cancel;
@@ -423,7 +423,15 @@ $('view-button').onclick=()=>{cancelAction();experience.detailed=!experience.det
 $('sound-button').onclick=()=>{experience.sound=!experience.sound;if(experience.sound)tone('select');else sounds.mute();applyExperience();if(!saveExperience(storage,experience))toast('Настройка звука изменена только на этот сеанс.');};
 $('effects-button').onclick=()=>{cancelAction();experience.effects=!experience.effects;if(!experience.effects){clearTimeout(effectTimer);$('celebration').replaceChildren();document.querySelector('.board-frame').classList.remove('happy-board','try-board');}applyExperience();if(!saveExperience(storage,experience))toast('Настройка эффектов изменена только на этот сеанс.');};
 $('move-animation-button').onclick=()=>{cancelAction();experience.moveAnimation=!experience.moveAnimation;applyExperience();if(!saveExperience(storage,experience))toast('Настройка движения изменена только на этот сеанс.');};
-$('computer-level').onchange=event=>{const level=event.target.value;if(!COMPUTER_LEVELS.some(l=>l.id===level))return;cancelAction();experience.computerLevel=level;applyExperience();if(!saveExperience(storage,experience))toast('Уровень изменён только на этот сеанс.');};
+$('computer-level').onchange=event=>{
+ const level=event.target.value;
+ if(mode!=='computer'||level===experience.computerLevel||!COMPUTER_LEVELS.some(l=>l.id===level))return;
+ cancelAction();
+ experience.computerLevel=level;
+ applyExperience();
+ if(!saveExperience(storage,experience))toast('Уровень изменён только на этот сеанс.');
+ computerParty.render();
+};
 $('move-speed').onchange=event=>{const speed=Number(event.target.value);if(![2,4,8].includes(speed))return;cancelAction();experience.moveSpeed=speed;applyExperience();if(!saveExperience(storage,experience))toast('Скорость изменена только на этот сеанс.');};
 $('appearance-choice').onchange=event=>{const id=event.target.value;if(!APPEARANCES.some(a=>a.id===id))return;experience.appearance=id;applyExperience();$('appearance-status').textContent=saveExperience(storage,experience)?'Оформление сохранено в этом браузере.':'Оформление изменено только на этот сеанс.';};
 $('companion-choice').onchange=event=>{const id=event.target.value;if(!COMPANIONS.some(c=>c.id===id))return;experience.companion=id;applyExperience();$('appearance-status').textContent=saveExperience(storage,experience)?'Спутник сохранён в этом браузере. Голос помощника прежний.':'Спутник изменён только на этот сеанс.';};
