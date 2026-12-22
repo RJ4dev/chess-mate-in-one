@@ -1,3 +1,5 @@
+import {EXCHANGE_LESSONS} from './exchange-exercises.js';
+export {EXCHANGE_LESSONS};
 import {exerciseById,EXERCISES} from './exercises.js';
 import {BEGINNER_TOPIC_INFO} from './beginner-exercises.js';
 export const CONTENT_VERSION=1;
@@ -9,6 +11,7 @@ export const SAFETY_LESSONS=['piece-safety-1','piece-safety-2'];
 export const BEGINNER_WORLDS=[{id:'board-foundations',title:'Знакомимся с доской',lessonIds:FOUNDATION_LESSONS},...BEGINNER_TOPICS,{id:'special',title:'Особые ходы',lessonIds:['special-castling','special-promotion','special-en-passant']}];
 const beginnerLessons=BEGINNER_TOPICS.flatMap(topic=>topic.lessonIds.map((id,i)=>({...lesson(id,topic.title+(i?' · Ещё четыре открытия':''),'Ты потренировался: '+topic.title.toLowerCase()+'. Можно повторить или выбрать другую тему.',EXERCISES.filter(e=>e.topicId===topic.id).slice(i*4,i*4+4).map(e=>e.id)),topicId:topic.id,taskTitle:topic.taskTitle,introduction:topic.introduction,hint:topic.hint,textOnly:true})));
 BEGINNER_WORLDS.splice(BEGINNER_WORLDS.length-1,0,{id:'piece-safety',title:'Спаси фигуру',lessonIds:SAFETY_LESSONS});
+BEGINNER_WORLDS.push({id:'exchanges',title:'Защита и размен',lessonIds:EXCHANGE_LESSONS.map(l=>l.id)});
 export const LESSONS=[
  lesson('check','Что такое шах','Ты потренировался нападать на короля разными фигурами.',['check-rook-w','check-bishop-w','check-knight-b','check-pawn-b']),
  lesson('defense','Как защитить короля','Ты потренировался искать защиту от шаха.',['save-rook-w','save-knight-w','save-bishop-w','save-double-b']),
@@ -29,6 +32,10 @@ LESSONS.push(...['board-build-pawns-1','board-build-pawns-2'].map((id,i)=>({...l
 LESSONS.push(...['board-build-black-1','board-build-black-2'].map((id,i)=>({...lesson(id,i?'Чёрные: слоны, ферзь и король':'Чёрные: ладьи и кони',i?'Верхний ряд чёрных собран. Белые и часть чёрных фигур были даны, другие добавлены с показом и практикой. Чёрные пешки и самостоятельная сборка всей доски ещё впереди.':'Добавили чёрные ладьи и коней в верхний ряд. Белые фигуры были даны упражнением. Дальше добавим слонов, ферзя и короля.',EXERCISES.filter(e=>e.id.startsWith('build-black-')).slice(i*4,i*4+4).map(e=>e.id)),textOnly:true})));
 LESSONS.push(...['board-build-black-pawns-1','board-build-black-pawns-2'].map((id,i)=>({...lesson(id,i?'Чёрные пешки: ещё четыре':'Чёрные пешки: первые четыре',i?'Все 32 фигуры стоят на начальных местах. Большая часть расстановки была дана, пешки добавлены с показом и практикой. Самостоятельную сборку всей позиции с пустой доски ещё потренируем.':'Четыре чёрные пешки стоят перед фигурами слева на экране. Дальше добавим ещё четыре. Остальная расстановка была дана упражнением.',EXERCISES.filter(e=>e.id.startsWith('build-blackpawn-')).slice(i*4,i*4+4).map(e=>e.id)),textOnly:true})));
 LESSONS.push({id:'board-assemble',title:'Собери всю доску',summary:'Начальная позиция с пустой доски.',textOnly:true,steps:[{exerciseId:'assemble-initial',stage:'independent'}]});
+LESSONS.push(...EXCHANGE_LESSONS.map(({id,title,summary})=>({
+ ...lesson(id,title,summary,EXERCISES.filter(e=>e.skillId===id).map(e=>e.id)),
+ textOnly:true
+})));
 export const WORLDS=[{id:'king-safety',title:'Безопасность короля',icon:'♔',lessonIds:['check','defense']},{id:'mate-castle',title:'Замок мата',icon:'♜',lessonIds:['mate']}];
 export function lessonById(id,seed=0){
  if(id==='mini-check'||id==='mini-save'){
