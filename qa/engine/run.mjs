@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {Chess, uci} from '../../dist/js/chess.js';
 import {suite, openings} from './suite.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -45,18 +46,40 @@ try {
   report.chromium = browser.version();
   report.shard = shard;
   report.suiteSha256 = sha256(JSON.stringify(rows));
+  const failures = [];
+  async function record(name, operation) {
+    try {
+      report[name] = {status: 'passed', value: await operation()};
+    } catch (error) {
+      report[name] = {status: 'failed', error: String(error.stack || error)};
+      failures.push(name);
+    }
+    await writeFile(new URL('report.json', import.meta.url), JSON.stringify(report, null, 2));
+  }
   const context = await browser.newContext({serviceWorkers: 'block'});
-  await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  const page = await context.newPage();
-  await page.goto(origin + '/qa/engine/');
-  await page.waitForFunction(() => typeof window.benchmark === 'function');
-  report.modes.extended = await page.evaluate(data => window.benchmark(data), inputs);
-  report.matches = await page.evaluate(async starts => {
-    const {matchPairs} = await import('./matches.mjs');
-    return matchPairs(starts);
-  }, starts);
-  await context.close();
-  if (shard === 0) report.file = await fileProbe(browser);
+  try {
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const page = await context.newPage();
+    await page.goto(origin + '/qa/engine/');
+    await page.waitForFunction(() => typeof window.benchmark === 'function');
+    const fen = starts[0], legal = new Chess(fen).moves({verbose: true}).map(uci);
+    await record('cancellation', () => page.evaluate(async ({fen, legal}) => {
+      const {openEngine} = await import('./bench.mjs');
+      const {verifyCancellation} = await import('./cancel.mjs');
+      const engine = openEngine({});
+      try { return await verifyCancellation(engine, fen, legal); }
+      finally { engine.cancel(); }
+    }, {fen, legal}));
+    if (shard === 0) await record('file', () => fileProbe(browser));
+    await record('comparison', () => page.evaluate(data => window.benchmark(data), inputs));
+    await record('matches', () => page.evaluate(async starts => {
+      const {matchPairs} = await import('./matches.mjs');
+      return matchPairs(starts);
+    }, starts));
+  } finally {
+    await context.close();
+  }
+  if (failures.length) process.exitCode = 1;
   console.log(JSON.stringify(report, null, 2));
 } finally {
   await browser?.close();
@@ -76,9 +99,7 @@ async function fileProbe(browser) {
     '\nwindow.probe = async () => { const data = ' + serialized + ';' +
     'const start = performance.now(); const engine = openEngine(data);' +
     'try { const move = await engine.search(data.fen); const firstMs = performance.now() - start;' +
-    'const pending = engine.search(data.fen, 100000000); await new Promise(r => setTimeout(r, 20));' +
-    'const at = performance.now(); engine.cancel(); const cancelled = await pending;' +
-    'return {move, firstMs, cancelled, cancelSettlementMs: performance.now()-at, restart: await engine.search(data.fen)};' +
+    'return {move, firstMs, restart: await engine.search(data.fen)};' +
     '} finally { engine.cancel(); }};</script>');
   const context = await browser.newContext({offline: true, serviceWorkers: 'block'});
   try {
@@ -88,7 +109,6 @@ async function fileProbe(browser) {
     await page.goto(pathToFileURL(html).href);
     const result = await page.evaluate(() => window.probe());
     assert.deepEqual(remote, []);
-    assert.equal(result.cancelled, null);
     assert.equal(result.move, result.restart);
     assert.ok(rows[0].expected.includes(result.move));
     return result;

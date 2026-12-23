@@ -13,9 +13,9 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
     }
   }
 
-  function search(fen, nodes = 20000) {
+  function search(fen, nodes = 20000, onProgress) {
     if (typeof fen !== 'string' || /[\r\n]/.test(fen) ||
-        !Number.isSafeInteger(nodes) || nodes < 1) {
+        (nodes !== Infinity && (!Number.isSafeInteger(nodes) || nodes < 1))) {
       return Promise.reject(new TypeError('Expected a FEN and positive node budget'));
     }
     if (active) dispose();
@@ -26,7 +26,7 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
       function go() {
         request.phase = 'search';
         worker.postMessage('position fen ' + fen);
-        worker.postMessage('go nodes ' + nodes);
+        worker.postMessage(nodes === Infinity ? 'go infinite' : 'go nodes ' + nodes);
       }
       try {
         if (ready) {
@@ -57,6 +57,9 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
             } else if (line === 'readyok' && request.phase === 'ready') {
               ready = true;
               go();
+            } else if (request.phase === 'search' && /^info depth [1-9]/.test(line)) {
+              onProgress?.(line);
+              if (active !== request) return;
             } else if (line.startsWith('bestmove ') && request.phase === 'search') {
               clearTimeout(request.timer);
               active = undefined;

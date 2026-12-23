@@ -63,24 +63,13 @@ export async function benchmark({holdout, regressions, wasm64, workerSource}) {
       }
       results.push({index, id: row.id, lite, master});
     }
-    const pending = engine.search(rows[0].fen, 100000000);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    const start = performance.now();
-    engine.cancel();
-    const cancelled = await pending;
-    const cancelMs = performance.now() - start;
-    if (cancelled !== null) throw new Error('Cancelled search returned a move');
-    const next = await engine.search(rows[0].fen);
-    if (!new Chess(rows[0].fen).moves({verbose: true}).map(uci).includes(next)) {
-      throw new Error('Restart after cancel did not return a legal move');
-    }
     const summary = Object.fromEntries(['lite', 'master'].map(name => {
       const warm = results.slice(1).map(row => row[name].ms).sort((a, b) => a - b);
       return [name, {passed: results.filter(row => row[name].pass).length,
         firstMs: results[0][name].ms, warmP95Ms: warm[Math.ceil(warm.length * 0.95) - 1],
         maxTickGapMs: Math.max(...results.map(row => row[name].maxTickGapMs))}];
     }));
-    return {results, summary, cancelSettlementMs: cancelMs};
+    return {results, summary};
   } finally {
     engine.cancel();
   }

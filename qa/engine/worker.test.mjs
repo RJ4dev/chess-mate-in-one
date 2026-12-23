@@ -53,3 +53,17 @@ test('deadline terminates an unresponsive worker', async () => {
   await assert.rejects(engine.search(position), /deadline/);
   assert.equal(workers[0].terminated, true);
 });
+
+test('active infinite search cancels at progress and ignores queued bestmove', async () => {
+  const {engine, workers} = fixture();
+  let seen = false;
+  const pending = engine.search(position, Infinity, () => { seen = true; engine.cancel(); });
+  const worker = workers[0];
+  send(worker, 'uciok');
+  send(worker, 'readyok');
+  assert.equal(worker.commands.at(-1), 'go infinite');
+  send(worker, 'info depth 1 nodes 20\nbestmove h2g2');
+  assert.equal(seen, true);
+  assert.equal(await pending, null);
+  assert.equal(worker.terminated, true);
+});
