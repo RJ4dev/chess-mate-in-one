@@ -18,9 +18,11 @@ export async function matchPairs(openings) {
         chess.move(legal);
         moves.push(move);
       }
-      results.push({fen, liteColor, moves, finalFen: chess.fen(),
+      const result = {fen, liteColor, moves, finalFen: chess.fen(),
         outcome: chess.isCheckmate() ? (chess.turn() === liteColor ? 'master' : 'lite') :
-          chess.isDraw() ? 'draw' : 'ply-cap'});
+          chess.isDraw() ? 'draw' : 'ply-cap'};
+      results.push(result);
+      await globalThis.checkpoint?.('game', result);
     } finally {
       engine.cancel();
     }

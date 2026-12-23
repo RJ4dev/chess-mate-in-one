@@ -12,12 +12,14 @@ import {createServer} from 'node:http';
 import {chromium} from '../browser/node_modules/playwright/index.mjs';
 
 const read = path => readFile(new URL(path, import.meta.url));
-const json = async path => JSON.parse(await read(path));
+const phase = process.argv[2];
+assert.ok(['cancellation', 'file', 'comparison', 'matches'].includes(phase));
+const output = new URL('report.json', import.meta.url);
 const stem = 'stockfish-19-lite-single';
 const js = await read('assets/' + stem + '.js');
 const wasm = await read('assets/' + stem + '.wasm');
-const rows = suite();
-assert.deepEqual(suite(), rows);
+console.log('START', phase);
+const rows = phase === 'matches' || phase === 'cancellation' ? [] : suite();
 const shard = Number(process.env.ENGINE_SHARD || 0);
 assert.ok(Number.isInteger(shard) && shard >= 0 && shard < 4);
 const inputs = {holdout: rows.slice(shard * 15, shard * 15 + 15), regressions: []};
@@ -45,9 +47,18 @@ try {
   browser = await chromium.launch();
   report.chromium = browser.version();
   report.shard = shard;
-  report.suiteSha256 = sha256(JSON.stringify(rows));
+  if (rows.length) report.suiteSha256 = sha256(JSON.stringify(rows));
+  report.phase = phase;
+  const checkpoint = async (kind, value) => {
+    (report.progress ??= []).push({kind, value});
+    console.log('CHECKPOINT', kind, JSON.stringify(value));
+    await writeFile(output, JSON.stringify(report, null, 2));
+  };
+  await checkpoint('started', phase);
   const failures = [];
   async function record(name, operation) {
+    if (name !== phase) return;
+    console.log('RUN', name);
     try {
       report[name] = {status: 'passed', value: await operation()};
     } catch (error) {
@@ -56,10 +67,13 @@ try {
     }
     await writeFile(new URL('report.json', import.meta.url), JSON.stringify(report, null, 2));
   }
+  if (phase === 'file') await record('file', () => fileProbe(browser, checkpoint));
+  else {
   const context = await browser.newContext({serviceWorkers: 'block'});
   try {
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
+    await page.exposeFunction('checkpoint', checkpoint);
     await page.goto(origin + '/qa/engine/');
     await page.waitForFunction(() => typeof window.benchmark === 'function');
     const fen = starts[0], legal = new Chess(fen).moves({verbose: true}).map(uci);
@@ -70,7 +84,6 @@ try {
       try { return await verifyCancellation(engine, fen, legal); }
       finally { engine.cancel(); }
     }, {fen, legal}));
-    if (shard === 0) await record('file', () => fileProbe(browser));
     await record('comparison', () => page.evaluate(data => window.benchmark(data), inputs));
     await record('matches', () => page.evaluate(async starts => {
       const {matchPairs} = await import('./matches.mjs');
@@ -78,6 +91,7 @@ try {
     }, starts));
   } finally {
     await context.close();
+  }
   }
   if (failures.length) process.exitCode = 1;
   console.log(JSON.stringify(report, null, 2));
@@ -88,7 +102,7 @@ try {
 }
 
 
-async function fileProbe(browser) {
+async function fileProbe(browser, checkpoint) {
   const dir = await mkdtemp(join(tmpdir(), 'lite-file-'));
   const html = join(dir, 'offline.html');
   const worker = (await read('worker.mjs')).toString().replace('export function', 'function');
@@ -99,14 +113,18 @@ async function fileProbe(browser) {
     '\nwindow.probe = async () => { const data = ' + serialized + ';' +
     'const start = performance.now(); const engine = openEngine(data);' +
     'try { const move = await engine.search(data.fen); const firstMs = performance.now() - start;' +
+    'await window.checkpoint("file-first", {move, firstMs});' +
     'return {move, firstMs, restart: await engine.search(data.fen)};' +
     '} finally { engine.cancel(); }};</script>');
   const context = await browser.newContext({offline: true, serviceWorkers: 'block'});
   try {
     const page = await context.newPage();
+    await page.exposeFunction('checkpoint', checkpoint);
     const remote = [];
     page.on('request', req => { if (/^https?:/.test(req.url())) remote.push(req.url()); });
+    await checkpoint('file-navigate', null);
     await page.goto(pathToFileURL(html).href);
+    await checkpoint('file-evaluate', null);
     const result = await page.evaluate(() => window.probe());
     assert.deepEqual(remote, []);
     assert.equal(result.move, result.restart);

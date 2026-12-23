@@ -12,11 +12,11 @@ permissions:
 jobs:
   pilot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0]
+        phase: [cancellation, file, comparison, matches]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,11 +42,18 @@ jobs:
           curl --fail --silent --show-error --location --max-time 60 https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue -o lite.nnue
           test "$(sha256sum lite.nnue | cut -c1-12)" = 61e7af4bb97d
           sha256sum lite.nnue
-      - run: node qa/engine/run.mjs
+      - name: Run independently with an external deadline
         env:
-          ENGINE_SHARD: ${{ matrix.shard }}
+          PHASE: ${{ matrix.phase }}
+        run: |
+          case "$PHASE" in
+            cancellation|file) limit=90s ;;
+            comparison) limit=180s ;;
+            matches) limit=22m ;;
+          esac
+          timeout --kill-after=10s "$limit" node qa/engine/run.mjs "$PHASE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: engine-pilot-${{ matrix.shard }}
+          name: engine-pilot-0-${{ matrix.phase }}
           path: qa/engine/report.json

@@ -12,11 +12,12 @@ export function openEngine({wasm64, workerSource}) {
     const script = URL.createObjectURL(new Blob([
       'self.addEventListener("error", event => self.postMessage("pilot-error " + event.message));\n' +
       'self.addEventListener("unhandledrejection", event => self.postMessage("pilot-error " + String(event.reason)));\n',
+      'const pilotFetch = self.fetch.bind(self); self.fetch = (url, ...args) => String(url) === "https://offline.invalid/engine.wasm" ? pilotFetch(' + JSON.stringify('data:application/wasm;base64,' + wasm64) + ') : pilotFetch(url, ...args);\n',
       workerSource,
     ], {type: 'text/javascript'}));
     // A local file document and its worker can have distinct opaque origins.
     // An inline data URL does not require a cross-context Blob registry lookup.
-    const wasm = 'data:application/wasm;base64,' + wasm64;
+    const wasm = 'https://offline.invalid/engine.wasm';
     const revoke = () => { URL.revokeObjectURL(script); };
     let worker;
     try { worker = new Worker(script + '#' + encodeURIComponent(wasm)); }
@@ -61,7 +62,9 @@ export async function benchmark({holdout, regressions, wasm64, workerSource}) {
         result.pass = result.legal && satisfies(row, result.move);
         if (!result.legal) throw new Error('Illegal move at row ' + index + ': ' + result.move);
       }
-      results.push({index, id: row.id, lite, master});
+      const result = {index, id: row.id, lite, master};
+      results.push(result);
+      await globalThis.checkpoint?.('fen', result);
     }
     const summary = Object.fromEntries(['lite', 'master'].map(name => {
       const warm = results.slice(1).map(row => row[name].ms).sort((a, b) => a - b);
