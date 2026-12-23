@@ -47,21 +47,23 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
       }
       function onMessage({data}) {
         if (active !== request) return;
-        for (const line of String(data).split(/\r?\n/)) {
-          if (line === 'uciok' && request.phase === 'uci') {
-            worker.postMessage('setoption name Hash value 16');
-            request.phase = 'ready';
-            worker.postMessage('isready');
-          } else if (line === 'readyok' && request.phase === 'ready') {
-            ready = true;
-            go();
-          } else if (line.startsWith('bestmove ') && request.phase === 'search') {
-            clearTimeout(request.timer);
-            active = undefined;
-            resolve(line.split(/\s+/)[1]);
-            return;
+        try {
+          for (const line of String(data).split(/\r?\n/)) {
+            if (line === 'uciok' && request.phase === 'uci') {
+              worker.postMessage('setoption name Hash value 16');
+              request.phase = 'ready';
+              worker.postMessage('isready');
+            } else if (line === 'readyok' && request.phase === 'ready') {
+              ready = true;
+              go();
+            } else if (line.startsWith('bestmove ') && request.phase === 'search') {
+              clearTimeout(request.timer);
+              active = undefined;
+              resolve(line.split(/\s+/)[1]);
+              return;
+            }
           }
-        }
+        } catch (error) { dispose(error); }
       }
     });
   }

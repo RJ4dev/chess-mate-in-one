@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -27,9 +29,12 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
 let browser;
-const report = {engine: 'Stockfish.js 19.0.2 lite-single', jsBytes: js.length, wasmBytes: wasm.length, modes: {}};
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+const report = {revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
+  jsSha256: sha256(js), wasmSha256: sha256(wasm), engine: 'Stockfish.js 19.0.2 lite-single', jsBytes: js.length, wasmBytes: wasm.length, modes: {}};
 try {
   browser = await chromium.launch();
+  report.chromium = browser.version();
   for (const mode of ['local-assets', 'embedded-offline']) {
     const context = await browser.newContext({serviceWorkers: 'block'});
     const page = await context.newPage();
@@ -40,7 +45,7 @@ try {
       const embedded = mode === 'embedded-offline';
       if (embedded) {
         await context.unrouteAll();
-        await context.route('**/*', route => route.abort());
+        await context.route('**/*', route => route.request().url().startsWith('blob:') ? route.continue() : route.abort());
         await context.setOffline(true);
       }
       report.modes[mode] = await page.evaluate(data => window.benchmark(data),

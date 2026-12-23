@@ -12,12 +12,15 @@ export async function benchmark({holdout, regressions, wasm64, workerSource}) {
     const data = Uint8Array.from(atob(wasm64), ch => ch.charCodeAt(0));
     const wasm = URL.createObjectURL(new Blob([data], {type: 'application/wasm'}));
     const script = URL.createObjectURL(new Blob([workerSource], {type: 'text/javascript'}));
-    const worker = new Worker(script + '#' + encodeURIComponent(wasm));
+    const revoke = () => { URL.revokeObjectURL(wasm); URL.revokeObjectURL(script); };
+    let worker;
+    try { worker = new Worker(script + '#' + encodeURIComponent(wasm)); }
+    catch (error) { revoke(); throw error; }
     return {
       postMessage: command => worker.postMessage(command),
       set onmessage(handler) { worker.onmessage = handler; },
       set onerror(handler) { worker.onerror = handler; },
-      terminate() { worker.terminate(); URL.revokeObjectURL(wasm); URL.revokeObjectURL(script); },
+      terminate() { worker.terminate(); revoke(); },
     };
   });
   const rows = [...holdout, ...regressions];
@@ -68,7 +71,7 @@ export async function benchmark({holdout, regressions, wasm64, workerSource}) {
         firstMs: results[0][name].ms, warmP95Ms: warm[Math.ceil(warm.length * 0.95) - 1],
         maxTickGapMs: Math.max(...results.map(row => row[name].maxTickGapMs))}];
     }));
-    return {results, summary, cancelMs};
+    return {results, summary, cancelSettlementMs: cancelMs};
   } finally {
     engine.cancel();
   }
