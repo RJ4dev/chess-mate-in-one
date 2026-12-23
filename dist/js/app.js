@@ -1,3 +1,4 @@
+import {createPawnBattle,choosePawnMove} from './pawn-battle.js';
 import {parentProgress} from './parent-progress.js';
 import {learningBadges} from './learning-badges.js';
 import {createFamilyStore} from './family.js';
@@ -31,7 +32,7 @@ const appScript=[...document.querySelectorAll('script[type="module"][src]')].fin
 const coach=createCoachAudio({clips:VOICE_CLIPS,assetBase:voiceAssetBase(document.URL,appScript?.src)});
 let effectTimer,busy=false,actionEpoch=0,defenseTimer,modalReturnTarget;
 const animations=createAnimations({enabled:()=>experience.effects,reduced:()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches,motionEnabled:()=>experience.moveAnimation,speed:()=>experience.moveSpeed});
-function cancelAction(){coach.cancel();actionEpoch++;busy=false;clearTimeout(defenseTimer);animations.cancel();learning.cancel();localParty?.cancel();computerParty?.cancel();document.querySelector('.pocket-score')?.classList.remove('score-target');if(typeof state!=='undefined')$('round-score').textContent=String(state.score);if(typeof mode!=='undefined'&&canResumeClock({mode,phase:state.phase,paused,modalOpen:overlayOpen(),hidden:document.hidden}))clock.start();}
+function cancelAction(){coach.cancel();actionEpoch++;busy=false;clearTimeout(defenseTimer);animations.cancel();learning.cancel();localParty?.cancel();computerParty?.cancel();pawnParties[mode]?.cancel();document.querySelector('.pocket-score')?.classList.remove('score-target');if(typeof state!=='undefined')$('round-score').textContent=String(state.score);if(typeof mode!=='undefined'&&canResumeClock({mode,phase:state.phase,paused,modalOpen:overlayOpen(),hidden:document.hidden}))clock.start();}
 const profileGate=createRequestGate();
 let session=readSession(storage);
 let scopedStorage=playerStorage(storage,session?.player.id);
@@ -109,6 +110,17 @@ function familyStore(){const id=session?.player.id||'';if(!familyStores.has(id))
 let learningSync;
 const localParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='local',blocked:()=>mode!=='local'||overlayOpen()||document.hidden,paused:()=>paused,toast,animations});
 const computerParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='computer',blocked:()=>mode!=='computer'||overlayOpen()||document.hidden,paused:()=>paused,toast,opponent:(fen,options)=>chooseComputerMove(fen,{...options,level:experience.computerLevel}),opponentName:()=>COMPUTER_LEVELS.find(l=>l.id===experience.computerLevel).name,storageKey:'mate-computer-party-v1',animations});
+const pawnParties=Object.fromEntries(['pawn-computer','pawn-local'].map(id=>[id,createLocalPartyUI({
+ doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode===id,
+ blocked:()=>mode!==id||overlayOpen()||document.hidden,paused:()=>paused,toast,animations,
+ opponent:id==='pawn-computer'?choosePawnMove:null,createGame:createPawnBattle,pawnBattle:true,
+ storageKey:`mate-${id}-v1`
+})]));
+function startPawnBattle(id){
+ cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();
+ mode=id;paused=false;document.body.classList.add('is-learning','is-pawn-battle');
+ pawnParties[id].start();updateProfile();
+}
 const learning=createLearningUI({doc:document,store:()=>familyActive?familyStore():miniGameActive?miniGameStore():learningStore(),animations,blocked:()=>mode!=='learn'||overlayOpen()||document.hidden,paused:()=>paused,toast,tone,home:()=>showHome(miniGameActive?'practice':undefined),narrate:text=>coach.say(text),voiceEnabled:()=>coach.enabled,isCurrent:()=>mode==='learn',collaborative:()=>familyActive,confirmSetupRestart,onProgress:()=>{if(!familyActive&&!miniGameActive)void learningSync?.run();}});
 learningSync=createLearningSync({getSession:()=>session,getStore:learningStore,client:ranking,onChange:()=>updateLearningStatus(),onMerged:()=>{learning.refreshProgress();if(mode==='home')renderHome();}});
 let homeView='modes';
@@ -121,7 +133,7 @@ function showHome(view='modes'){
  cancelAction();clock.pause();if(mode==='play'&&state.answers.length)settle();
  familyActive=false;miniGameActive=false;
  closeMenu(false);if($('modal').open)closeModal();
- $('repeat-voice').hidden=true;mode='home';$('computer-level').hidden=true;homeView=view;paused=false;document.body.classList.add('is-home');document.body.classList.remove('is-learning');$('mode-home').hidden=false;
+ $('repeat-voice').hidden=true;mode='home';$('computer-level').hidden=true;homeView=view;paused=false;document.body.classList.add('is-home');document.body.classList.remove('is-learning','is-pawn-battle');$('mode-home').hidden=false;
  if(learningStore().get().resume?.lessonId.startsWith('mini-'))miniGameStore();
  renderHome();$('mode-home').scrollTop=0;updateProfile();$('mode-title').focus({preventScroll:true});
 }
@@ -152,6 +164,7 @@ function renderHome(){
  }else if(homeView==='practice'){
   cards.replaceChildren($('mini-game-cards').content.cloneNode(true));
   $('choose-mate').onclick=()=>{leaveHome();newRound();};
+  for(const button of cards.querySelectorAll('[data-pawn-mode]'))button.onclick=()=>startPawnBattle(button.dataset.pawnMode);
   for(const button of cards.querySelectorAll('[data-mini-game]')){
    button.onclick=()=>{
     const id=button.dataset.miniGame,resume=miniGameStore().get().resume;
@@ -172,7 +185,7 @@ function renderHome(){
 function updateLearningStatus(){
  $('learning-status').textContent=!learningStore().durable?'Браузер не сохраняет продолжение после закрытия страницы.':learningSync?.status==='synced-all'?'Ходы фигур, шах, защита и мат синхронизированы. Ориентация доски, расстановка, спасение фигур, особые ходы, размены и продолжение — на этом устройстве.':learningSync?.status==='synced'?'Шах, защита и мат синхронизированы. Ходы фигур, ориентация доски, расстановка, спасение фигур, особые ходы, размены и продолжение — на этом устройстве.':learningSync?.status==='syncing'?'Сверяем учебные достижения…':session?'Учебный прогресс на этом устройстве. Серверная синхронизация пока недоступна.':'Гость: учебный прогресс хранится на этом устройстве. Можно играть без регистрации.';
 }
-function leaveHome(){$('computer-level').hidden=true;$('mode-home').hidden=true;document.body.classList.remove('is-home');document.body.classList.remove('is-learning','is-board-study','is-exchange-lesson');}
+function leaveHome(){$('computer-level').hidden=true;$('mode-home').hidden=true;document.body.classList.remove('is-home');document.body.classList.remove('is-learning','is-board-study','is-exchange-lesson','is-pawn-battle');}
 function confirmSetupRestart(restart,cancel=closeModal){
  modal('<h2 class="modal-title" id="modal-title">Начать заново?</h2><p class="modal-copy">Незавершённая сборка будет сброшена. Пройденные занятия и достижения сохранятся.</p><button class="primary-button" id="setup-reset-confirm">Сбросить и начать заново</button><button class="secondary-button" id="setup-reset-cancel">Отмена</button>');
  $('setup-reset-confirm').onclick=()=>{closeModal();restart();};$('setup-reset-cancel').onclick=cancel;
@@ -252,6 +265,7 @@ function render(){
  if(mode==='home'){renderHome();return;}
  if(mode==='learn'){learning.render();return;}
  if(mode==='local'){localParty.render();return;}
+ if(pawnParties[mode]){pawnParties[mode].render();return;}
  if(mode==='computer'){computerParty.render();return;}
  $('repeat-voice').hidden=true;
  $('hint-button').hidden=false;$('training-button').hidden=mode==='lesson';$('solution-button').textContent='Посмотреть решение';$('primary-button').disabled=false;
@@ -315,6 +329,7 @@ function render(){
  $('total-stars').textContent=session?session.player.stars:progress.stars;
 }
 async function onSquare(square){
+ if(pawnParties[mode]){pawnParties[mode].square(square);return;}
  if(mode==='computer'){computerParty.square(square);return;}
  if(mode==='local'){localParty.square(square);return;}
  if(mode==='learn'){await learning.square(square);return;}
@@ -354,6 +369,7 @@ async function onSquare(square){
 }
 
 function primary(){
+ if(pawnParties[mode]){pawnParties[mode].primary();return;}
  if(mode==='computer'){computerParty.primary();return;}
  if(mode==='local'){localParty.primary();return;}
  if(mode==='learn'){if(paused){paused=false;render();}else learning.primary();return;}
@@ -435,7 +451,11 @@ async function showRanking(){
  }catch(error){if($('ranking-status'))$('ranking-status').textContent=error.message;}
 }
 function showSettings(){modal('');$('modal-content').append($('settings-content'));$('modal').setAttribute('aria-labelledby','settings-title');}
-function resumeComputer(){if(mode==='computer'&&!document.hidden&&!overlayOpen()&&!paused)computerParty.render();}
+function resumeComputer(){
+ if(document.hidden||overlayOpen()||paused)return;
+ if(mode==='computer')computerParty.render();
+ else if(mode==='pawn-computer')pawnParties[mode].render();
+}
 function closeMenu(restoreFocus=false){if($('main-menu').hidden)return;$('main-menu').hidden=true;$('menu-button').setAttribute('aria-expanded','false');if(restoreFocus)$('menu-button').focus({preventScroll:true});if(canResumeClock({mode,phase:state.phase,paused,modalOpen:overlayOpen(),hidden:document.hidden}))clock.start();resumeComputer();}
 $('menu-button').onclick=()=>{if(!$('main-menu').hidden){closeMenu(true);return;}$('main-menu').hidden=false;$('menu-button').setAttribute('aria-expanded','true');cancelAction();clock.pause();$('settings-button').focus({preventScroll:true});};
 $('menu-button').onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();if($('main-menu').hidden)$('menu-button').click();else $('settings-button').focus();}};
@@ -456,7 +476,7 @@ $('voice-button').onclick=()=>{
 $('voice-volume').oninput=event=>coach.setVolume(Number(event.target.value)/100);
 $('repeat-voice').onclick=()=>{if(mode==='learn'&&!learning.textOnly&&!paused&&!overlayOpen()){learning.render();coach.repeat();}};
 $('modes-button').onclick=()=>showHome();
-$('exit-button').onclick=()=>showHome();
+$('exit-button').onclick=()=>showHome(pawnParties[mode]?'practice':undefined);
 document.querySelector('.brand').onclick=event=>{event.preventDefault();showHome();};
 $('player-button').onclick=showPlayer;$('ranking-button').onclick=showRanking;
 $('view-button').onclick=()=>{cancelAction();experience.detailed=!experience.detailed;applyExperience();if(!saveExperience(storage,experience))toast('Вид экрана изменён только на этот сеанс.');};
@@ -483,7 +503,7 @@ $('brand-mark').innerHTML=pieceSvg('n','w');$('stamp-piece').innerHTML=pieceSvg(
 $('board').addEventListener('click',event=>{const square=event.target.closest('[data-square]')?.dataset.square;if(square)onSquare(square);});
 $('board').addEventListener('keydown',event=>{
  const sq=event.target.closest('[data-square]')?.dataset.square;if(!sq)return;
- if(event.key==='Escape'){if(mode==='computer')computerParty.clearSelection();else if(mode==='local')localParty.clearSelection();else if(mode==='learn')learning.clearSelection();else{selected=null;render();}return;}
+ if(event.key==='Escape'){if(pawnParties[mode])pawnParties[mode].clearSelection();else if(mode==='computer')computerParty.clearSelection();else if(mode==='local')localParty.clearSelection();else if(mode==='learn')learning.clearSelection();else{selected=null;render();}return;}
  const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[event.key];
  if(delta){event.preventDefault();const file=Math.max(0,Math.min(7,sq.charCodeAt(0)-97+delta[0])),rank=Math.max(1,Math.min(8,+sq[1]+delta[1]));focusSquare=String.fromCharCode(97+file)+rank;const target=$('board').querySelector(`[data-square="${focusSquare}"]`);$('board').querySelectorAll('button').forEach(b=>b.tabIndex=-1);target.tabIndex=0;target.focus();}
 });
