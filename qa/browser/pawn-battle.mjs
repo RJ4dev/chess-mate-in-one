@@ -83,10 +83,13 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
   await page.locator('#pause-button').click();
   await move(page,'a2a3');
   await page.waitForFunction(()=>window.__qaTimerGate.queued>0);
-  await page.locator('#primary-button').click();
+  await page.setViewportSize({width:700,height:320});
+  await page.waitForFunction(()=>matchMedia('(orientation: landscape)').matches);
+  assert.deepEqual((await history(page,cpuKey)).slice(-1),['a2a3']);
+  await page.locator('#primary-button').tap();
   await release(page);
   assert.deepEqual(await history(page,cpuKey),[]);
   assert.equal(await page.locator('#board .has-piece').count(),16);
   assert.equal(await page.locator('#board-label').innerText(),'Ход белых');
- },{});
+ },{device:{isMobile:true,hasTouch:true,viewport:{width:320,height:568}}});
 }

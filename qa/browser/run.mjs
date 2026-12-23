@@ -175,7 +175,7 @@ function assertLearningPreserved(before, after) {
 }
 
 async function scenario(origin, entry, name, run, options = {}) {
-  const context = await browser.newContext({viewport: {width: 412, height: 915}, serviceWorkers: 'block'});
+  const context = await browser.newContext({viewport: {width: 412, height: 915}, serviceWorkers: 'block', ...options.device});
   const unexpected = [], errors = [], mocked = [], events = [];
   const seed = {...fixture, ...options.seed};
   const allowedLearning = (options.learningProfiles || []).map(id => `player:qa-${id}:mate-learning-v1`);
@@ -274,6 +274,31 @@ try {
 
   if (!process.argv.includes('--preflight')) for (const entry of ['/dist/', '/index.html']) {
     await menuSectionsAcceptance({origin, entry, scenario, login});
+    await scenario(origin, entry, 'touch after rotation during pending computer turn', async page => {
+      await page.locator('#choose-chess').tap();
+      await page.locator('#choose-computer').tap();
+      const square = name => page.locator(`#board [data-square="${name}"]`);
+      await square('e2').tap();
+      await square('e4').tap();
+      await page.waitForFunction(() => window.__qaTimerGate.queued > 0);
+      await movesAre(page, 1);
+      const before = await saved(page);
+      await page.setViewportSize({width: 700, height: 320});
+      await page.waitForFunction(() => matchMedia('(orientation: landscape)').matches);
+      await square('e7').tap();
+      await square('e5').tap();
+      assert.deepEqual(await saved(page), before);
+      assert.equal(await page.locator('#board .selected').count(), 0);
+      await release(page);
+      await movesAre(page, 2);
+      await verifyLegalReply(page);
+      const completed = await saved(page);
+      await page.setViewportSize({width: 320, height: 568});
+      await page.waitForFunction(() => matchMedia('(orientation: portrait)').matches);
+      assert.deepEqual(await saved(page), completed);
+      await square('d2').tap();
+      assert.equal(await square('d2').getAttribute('aria-pressed'), 'true');
+    }, {reducedMotion: true, device: {isMobile: true, hasTouch: true, viewport: {width: 320, height: 568}}});
     await pawnBattleAcceptance({origin,entry,scenario,release,login});
     await scenario(origin, entry, 'real automatic legal reply', async page => {
       await release(page);
