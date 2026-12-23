@@ -22,7 +22,7 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
     return new Promise((resolve, reject) => {
       const request = {resolve, reject, phase: 'ready'};
       active = request;
-      request.timer = setTimeout(() => dispose(new Error('Stockfish deadline exceeded')), timeoutMs);
+      request.timer = setTimeout(() => dispose(new Error('Stockfish deadline exceeded during ' + request.phase)), timeoutMs);
       function go() {
         request.phase = 'search';
         worker.postMessage('position fen ' + fen);
@@ -49,6 +49,7 @@ export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
         if (active !== request) return;
         try {
           for (const line of String(data).split(/\r?\n/)) {
+            if (line.startsWith('pilot-error ')) throw new Error(line.slice(12));
             if (line === 'uciok' && request.phase === 'uci') {
               worker.postMessage('setoption name Hash value 16');
               request.phase = 'ready';

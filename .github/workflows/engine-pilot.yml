@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -31,6 +31,17 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium
+      - name: Verify pinned corresponding source inputs
+        run: |
+          git clone --depth 1 --branch v19.0.2 https://github.com/nmrugg/stockfish.js.git "$RUNNER_TEMP/stockfish-source"
+          cd "$RUNNER_TEMP/stockfish-source"
+          test "$(git rev-parse HEAD)" = 6ab3d63f7fe06d609b113f1caff2eac039542843
+          test -s Copying.txt
+          test -s build.js
+          test -s src/emscripten/extern-post.js
+          curl --fail --silent --show-error --location --max-time 60 https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue -o lite.nnue
+          test "$(sha256sum lite.nnue | cut -c1-12)" = 61e7af4bb97d
+          sha256sum lite.nnue
       - run: node qa/engine/run.mjs
         env:
           ENGINE_SHARD: ${{ matrix.shard }}

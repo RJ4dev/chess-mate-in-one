@@ -44,7 +44,6 @@ try {
   browser = await chromium.launch();
   report.chromium = browser.version();
   report.shard = shard;
-  if (shard === 0) report.file = await fileProbe(browser);
   report.suiteSha256 = sha256(JSON.stringify(rows));
   const context = await browser.newContext({serviceWorkers: 'block'});
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -57,6 +56,7 @@ try {
     return matchPairs(starts);
   }, starts);
   await context.close();
+  if (shard === 0) report.file = await fileProbe(browser);
   console.log(JSON.stringify(report, null, 2));
 } finally {
   await browser?.close();

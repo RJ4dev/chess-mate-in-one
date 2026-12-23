@@ -9,10 +9,15 @@ export function openEngine({wasm64, workerSource}) {
   const embedded = typeof workerSource === 'string';
   return createEngine(() => {
     if (!embedded) return new Worker('./assets/' + stem + '.js');
-    const data = Uint8Array.from(atob(wasm64), ch => ch.charCodeAt(0));
-    const wasm = URL.createObjectURL(new Blob([data], {type: 'application/wasm'}));
-    const script = URL.createObjectURL(new Blob([workerSource], {type: 'text/javascript'}));
-    const revoke = () => { URL.revokeObjectURL(wasm); URL.revokeObjectURL(script); };
+    const script = URL.createObjectURL(new Blob([
+      'self.addEventListener("error", event => self.postMessage("pilot-error " + event.message));\n' +
+      'self.addEventListener("unhandledrejection", event => self.postMessage("pilot-error " + String(event.reason)));\n',
+      workerSource,
+    ], {type: 'text/javascript'}));
+    // A local file document and its worker can have distinct opaque origins.
+    // An inline data URL does not require a cross-context Blob registry lookup.
+    const wasm = 'data:application/wasm;base64,' + wasm64;
+    const revoke = () => { URL.revokeObjectURL(script); };
     let worker;
     try { worker = new Worker(script + '#' + encodeURIComponent(wasm)); }
     catch (error) { revoke(); throw error; }
