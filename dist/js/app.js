@@ -108,12 +108,13 @@ function miniGameStore(){
 const familyStores=new Map();
 function familyStore(){const id=session?.player.id||'';if(!familyStores.has(id))familyStores.set(id,createFamilyStore(scopedStorage));return familyStores.get(id);}
 let learningSync;
-const localParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='local',blocked:()=>mode!=='local'||overlayOpen()||document.hidden,paused:()=>paused,toast,animations});
-const computerParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode==='computer',blocked:()=>mode!=='computer'||overlayOpen()||document.hidden,paused:()=>paused,toast,opponent:(fen,options)=>chooseComputerMove(fen,{...options,level:experience.computerLevel}),opponentName:()=>COMPUTER_LEVELS.find(l=>l.id===experience.computerLevel).name,storageKey:'mate-computer-party-v1',animations});
+const suggestChess=(fen,options)=>chooseComputerMove(fen,{...options,level:'master'});
+const localParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,suggest:suggestChess,isCurrent:()=>mode==='local',blocked:()=>mode!=='local'||overlayOpen()||document.hidden,paused:()=>paused,toast,animations});
+const computerParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorage,suggest:suggestChess,isCurrent:()=>mode==='computer',blocked:()=>mode!=='computer'||overlayOpen()||document.hidden,paused:()=>paused,toast,opponent:(fen,options)=>chooseComputerMove(fen,{...options,level:experience.computerLevel}),opponentName:()=>COMPUTER_LEVELS.find(l=>l.id===experience.computerLevel).name,storageKey:'mate-computer-party-v1',animations});
 const pawnParties=Object.fromEntries(['pawn-computer','pawn-local'].map(id=>[id,createLocalPartyUI({
  doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode===id,
  blocked:()=>mode!==id||overlayOpen()||document.hidden,paused:()=>paused,toast,animations,
- opponent:id==='pawn-computer'?choosePawnMove:null,createGame:createPawnBattle,pawnBattle:true,
+ opponent:id==='pawn-computer'?choosePawnMove:null,suggest:choosePawnMove,createGame:createPawnBattle,pawnBattle:true,
  storageKey:`mate-${id}-v1`
 })]));
 function startPawnBattle(id){
@@ -390,6 +391,8 @@ function primary(){
  if(state.phase==='finished')newRound();
 }
 function hint(){
+ const party=mode==='local'?localParty:mode==='computer'?computerParty:pawnParties[mode];
+ if(party){void party.hint();return;}
  if(mode==='learn'){learning.hint();return;}
  if(busy)return;cancelAction();tone('hint');
  if(mode==='ready')startReady();
@@ -454,7 +457,8 @@ function showSettings(){modal('');$('modal-content').append($('settings-content'
 function resumeComputer(){
  if(document.hidden||overlayOpen()||paused)return;
  if(mode==='computer')computerParty.render();
- else if(mode==='pawn-computer')pawnParties[mode].render();
+ else if(mode==='local')localParty.render();
+ else if(pawnParties[mode])pawnParties[mode].render();
 }
 function closeMenu(restoreFocus=false){if($('main-menu').hidden)return;$('main-menu').hidden=true;$('menu-button').setAttribute('aria-expanded','false');if(restoreFocus)$('menu-button').focus({preventScroll:true});if(canResumeClock({mode,phase:state.phase,paused,modalOpen:overlayOpen(),hidden:document.hidden}))clock.start();resumeComputer();}
 $('menu-button').onclick=()=>{if(!$('main-menu').hidden){closeMenu(true);return;}$('main-menu').hidden=false;$('menu-button').setAttribute('aria-expanded','true');cancelAction();clock.pause();$('settings-button').focus({preventScroll:true});};

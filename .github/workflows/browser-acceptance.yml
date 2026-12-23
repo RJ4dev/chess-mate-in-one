@@ -47,11 +47,28 @@ jobs:
           python3 tests/installer.test.py
           python3 tests/upgrade-learning.test.py
           sudo env PYTHONDONTWRITEBYTECODE=1 python3 tests/upgrade-beginner.test.py
+      - name: Build standalone twice with the pinned release command
+        run: |
+          mkdir -p release
+          npx --yes esbuild@0.28.2 dist/js/app.js --bundle --format=iife --minify --legal-comments=inline --outfile=release/game.js
+          python3 tools/package-release.py
+          cp release/index.html "$RUNNER_TEMP/index.html"
+          npx --yes esbuild@0.28.2 dist/js/app.js --bundle --format=iife --minify --legal-comments=inline --outfile=release/game.js
+          python3 tools/package-release.py
+          cmp "$RUNNER_TEMP/index.html" release/index.html
+          cp release/index.html index.html
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: generated-standalone
+          path: release/index.html
       - name: Both browser entry points with fixture accounts
         working-directory: qa/browser
         run: xvfb-run -a npm test
       - name: Confirm no tracked or untracked source changes
+        if: always()
         run: |
+          git restore -- index.html
+          rm -rf release dist/standalone.html
           git diff --exit-code
           git status --porcelain
           test -z "$(git status --porcelain)"

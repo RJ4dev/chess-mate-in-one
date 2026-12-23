@@ -1,3 +1,4 @@
+import {partyHintAcceptance} from './party-hint.mjs';
 import {pawnBattleAcceptance} from './pawn-battle.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -300,6 +301,7 @@ try {
       assert.equal(await square('d2').getAttribute('aria-pressed'), 'true');
     }, {reducedMotion: true, device: {isMobile: true, hasTouch: true, viewport: {width: 320, height: 568}}});
     await pawnBattleAcceptance({origin,entry,scenario,release,login});
+    await partyHintAcceptance({origin, entry, scenario, release});
     await scenario(origin, entry, 'real automatic legal reply', async page => {
       await release(page);
       await page.locator('#choose-chess').click(); await page.locator('#choose-computer').click();

@@ -32,12 +32,13 @@ export function createLearningUI({doc,store,animations,blocked,paused,toast,tone
   const studyPieces=study&&e.goal==='placePiece'&&(s.phase==='finished'||s.phase==='review'&&s.result?.correct)?{...e.pieces,[s.result?.square||e.answers[0]]:e.placePiece}:e.pieces;
   const guide=study?{kind:'none'}:kingGuide(fen),crosses=new Set(guide.kind==='mate'||guide.kind==='stalemate'?guide.blocked:[]),move=intermediate?.move||s.result?.reply||s.result?.move||e.previousMove;
   const rescueSquare=e.goal==='savePiece'?(move?.from===e.threatenedSquare?move.to:e.threatenedSquare):null;
+  const hintTarget=hintShown&&s.phase==='playing'?(usesSquareAnswer(e)?solutions(e)[0]:solutions(e)[0]?.slice(2,4)):null;
   const restore=doc.activeElement?.dataset.square;
   let html='';
   for(let rank=8;rank>=1;rank--)for(let file=0;file<8;file++){
    const sq=String.fromCharCode(97+file)+rank,raw=study?studyPieces[sq]:null,p=study?(raw?{type:raw.toLowerCase(),color:raw===raw.toUpperCase()?'w':'b'}:null):chess.get(sq),feminine=p&&['r','p'].includes(p.type),color=p?.color==='w'?(feminine?'белая':'белый'):(feminine?'чёрная':'чёрный');
    const candidate=e.candidates?.includes(sq)&&['demo','playing','feedback'].includes(s.phase);
-   const classes=['square',candidate?'protection-candidate':'',(file+rank)%2?'dark':'',p?'has-piece':'',sq===selected?'selected':'',legal.includes(sq)?'target':'',move?.from===sq?'last-move last-from':move?.to===sq?'last-move last-to':usesSquareAnswer(e)&&s.result?.correct&&s.result.square===sq?'last-move last-to':'',chess&&p?.type==='k'&&p.color===chess.turn()&&chess.isCheck()?'king-check':''].filter(Boolean).join(' ');
+   const classes=['square',candidate?'protection-candidate':'',(file+rank)%2?'dark':'',p?'has-piece':'',sq===selected?'selected':'',legal.includes(sq)?'target':'',hintTarget===sq?'hint-to':'',move?.from===sq?'last-move last-from':move?.to===sq?'last-move last-to':usesSquareAnswer(e)&&s.result?.correct&&s.result.square===sq?'last-move last-to':'',chess&&p?.type==='k'&&p.color===chess.turn()&&chess.isCheck()?'king-check':''].filter(Boolean).join(' ');
    html+=`<button class="${classes}" data-square="${sq}" aria-label="${sq}, ${p?color+' '+pieceNames[p.type]:'пустая клетка'}${e.targetSquare===sq?', цель задания':rescueSquare===sq?', спасаемая фигура':candidate?', отмеченная фигура':''}" aria-pressed="${sq===selected}" tabindex="${sq===focus?0:-1}">${p?pieceSvg(p.type,p.color):''}${(e.targetSquare===sq||rescueSquare===sq)&&['demo','playing','feedback'].includes(s.phase)?'<span class="lesson-goal" aria-hidden="true">★</span>':''}${crosses.has(sq)?'<span class="blocked-cross" aria-hidden="true">×</span>':''}${file===0?`<span class="coordinate rank-label">${rank}</span>`:''}${rank===1?`<span class="coordinate file-label">${String.fromCharCode(97+file)}</span>`:''}</button>`;
   }
   $('board').innerHTML=html;$('board').classList.toggle('paused-board',paused());
