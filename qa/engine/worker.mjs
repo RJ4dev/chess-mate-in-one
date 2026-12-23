@@ -1,0 +1,69 @@
+export function createEngine(makeWorker, {timeoutMs = 15000} = {}) {
+  let worker, ready = false, active;
+  function dispose(error) {
+    const request = active;
+    active = undefined;
+    ready = false;
+    worker?.terminate();
+    worker = undefined;
+    if (request) {
+      clearTimeout(request.timer);
+      if (error) request.reject(error);
+      else request.resolve(null);
+    }
+  }
+
+  function search(fen, nodes = 20000) {
+    if (typeof fen !== 'string' || /[\r\n]/.test(fen) ||
+        !Number.isSafeInteger(nodes) || nodes < 1) {
+      return Promise.reject(new TypeError('Expected a FEN and positive node budget'));
+    }
+    if (active) dispose();
+    return new Promise((resolve, reject) => {
+      const request = {resolve, reject, phase: 'ready'};
+      active = request;
+      request.timer = setTimeout(() => dispose(new Error('Stockfish deadline exceeded')), timeoutMs);
+      function go() {
+        request.phase = 'search';
+        worker.postMessage('position fen ' + fen);
+        worker.postMessage('go nodes ' + nodes);
+      }
+      try {
+        if (ready) {
+          worker.onmessage = onMessage;
+          go();
+          return;
+        }
+        worker = makeWorker();
+        const current = worker;
+        worker.onerror = () => {
+          if (worker === current) dispose(new Error('Stockfish worker failed'));
+        };
+        worker.onmessage = onMessage;
+        request.phase = 'uci';
+        worker.postMessage('uci');
+      } catch (error) {
+        dispose(error);
+      }
+      function onMessage({data}) {
+        if (active !== request) return;
+        for (const line of String(data).split(/\r?\n/)) {
+          if (line === 'uciok' && request.phase === 'uci') {
+            worker.postMessage('setoption name Hash value 16');
+            request.phase = 'ready';
+            worker.postMessage('isready');
+          } else if (line === 'readyok' && request.phase === 'ready') {
+            ready = true;
+            go();
+          } else if (line.startsWith('bestmove ') && request.phase === 'search') {
+            clearTimeout(request.timer);
+            active = undefined;
+            resolve(line.split(/\s+/)[1]);
+            return;
+          }
+        }
+      }
+    });
+  }
+  return {search, cancel: () => dispose()};
+}
