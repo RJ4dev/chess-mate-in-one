@@ -21,13 +21,18 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
   await page.locator('#menu-button').click();
   await page.locator('#settings-button').click();
   await page.locator('#move-animation-button').click();
+  assert.equal(await page.locator('#move-animation-button').getAttribute('aria-pressed'),'false');
   await page.locator('#close-modal').click();
   await open(page,local);
   assert.equal(await page.locator('#board .has-piece').count(),16);
   assert.equal(await page.locator('#computer-level').isVisible(),false);
   assert.ok(await page.locator('#message p').isVisible());
   const moves=['e2e4','h7h6','e4e5','d7d5'];
-  for(const ply of moves)await move(page,ply);
+  for(const ply of moves){
+   await square(page,ply.slice(0,2)).click();
+   await square(page,ply.slice(2)).click();
+   assert.equal(await page.locator('[data-move-flight]').count(),0);
+  }
   await page.reload();await open(page,local);
   assert.deepEqual(await history(page,localKey),moves);
   await move(page,'e5d6');
@@ -36,7 +41,7 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
   assert.equal(await history(page,cpuKey),undefined);
   await page.locator('#exit-button').click();
   assert.equal(await page.locator('#mode-home').getAttribute('data-view'),'practice');
- },{reducedMotion:true});
+ });
 
  await scenario(origin,entry,'pawn battle: first rank win, restart, and mobile fit',async page=>{
   await open(page,local);
@@ -60,7 +65,7 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
 
  await scenario(origin,entry,'pawn battle: cancel computer work, isolate profiles and resume exactly once',async page=>{
   await open(page,cpu);
-  await square(page,'e2').click();await square(page,'e4').click();
+  await square(page,'e2').tap();await square(page,'e4').tap();
   await page.locator('[data-move-flight]').waitFor();await settled(page);
   await page.waitForFunction(()=>window.__qaTimerGate.queued>0);
   assert.deepEqual(await history(page,cpuKey),['e2e4']);
@@ -83,10 +88,13 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
   await page.locator('#pause-button').click();
   await move(page,'a2a3');
   await page.waitForFunction(()=>window.__qaTimerGate.queued>0);
-  await page.locator('#primary-button').click();
+  await page.setViewportSize({width:700,height:320});
+  await page.waitForFunction(()=>matchMedia('(orientation: landscape)').matches);
+  assert.deepEqual((await history(page,cpuKey)).slice(-1),['a2a3']);
+  await page.locator('#primary-button').tap();
   await release(page);
   assert.deepEqual(await history(page,cpuKey),[]);
   assert.equal(await page.locator('#board .has-piece').count(),16);
   assert.equal(await page.locator('#board-label').innerText(),'Ход белых');
- },{});
+ },{device:{isMobile:true,hasTouch:true,viewport:{width:320,height:568}}});
 }
