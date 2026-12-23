@@ -5,9 +5,9 @@ import {createEngine} from './worker.mjs';
 
 const stem = 'stockfish-19-lite-single';
 
-export async function benchmark({holdout, regressions, wasm64, workerSource}) {
+export function openEngine({wasm64, workerSource}) {
   const embedded = typeof workerSource === 'string';
-  const engine = createEngine(() => {
+  return createEngine(() => {
     if (!embedded) return new Worker('./assets/' + stem + '.js');
     const data = Uint8Array.from(atob(wasm64), ch => ch.charCodeAt(0));
     const wasm = URL.createObjectURL(new Blob([data], {type: 'application/wasm'}));
@@ -23,6 +23,10 @@ export async function benchmark({holdout, regressions, wasm64, workerSource}) {
       terminate() { worker.terminate(); revoke(); },
     };
   });
+}
+
+export async function benchmark({holdout, regressions, wasm64, workerSource}) {
+  const engine = openEngine({wasm64, workerSource});
   const rows = [...holdout, ...regressions];
   const results = [];
   async function measure(search) {
