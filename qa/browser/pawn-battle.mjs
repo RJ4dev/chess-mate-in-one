@@ -63,6 +63,35 @@ export async function pawnBattleAcceptance({origin,entry,scenario,release,login}
   assert.equal(await page.locator('#board .has-piece').count(),16);
  },{reducedMotion:true});
 
+ await scenario(origin,entry,'pawn levels: change cancels a pending reply and saves by profile',async page=>{
+  const level=page.locator('#computer-level');
+  const pref='player:qa-a:mate-pawn-level-v1';
+  await open(page,cpu);
+  assert.equal(await level.locator('option').count(),4);
+  assert.equal(await level.inputValue(),'student');
+  await level.selectOption('master');
+  await move(page,'e2e4');
+  await page.waitForFunction(()=>window.__qaTimerGate.queued>0);
+  await level.selectOption('beginner');
+  assert.deepEqual(await history(page,cpuKey),['e2e4']);
+  const game=createPawnBattle({version:1,moves:['e2e4']});
+  const position=game.position(), seed=Object.keys(position.pieces).sort().reduce((n,s)=>Math.imul(n,31)^s.charCodeAt(0)^s.charCodeAt(1),0);
+  const reply=await choosePawnMove(position,{level:'beginner',seed,yieldControl:async()=>{}});
+  await release(page);
+  await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k))?.moves.length===2,cpuKey);
+  assert.deepEqual(await history(page,cpuKey),['e2e4',reply]);
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),pref),'beginner');
+  await page.reload();await open(page,cpu);
+  assert.equal(await level.inputValue(),'beginner');
+  await login(page,'b');await open(page,cpu);
+  assert.equal(await level.inputValue(),'student');
+  await level.selectOption('experienced');
+  await login(page,'a');await open(page,cpu);
+  assert.equal(await level.inputValue(),'beginner');
+  await page.locator('.brand').click();await page.locator('#choose-chess').click();await page.locator('#choose-computer').click();
+  assert.equal(await level.inputValue(),'student');
+ },{device:{isMobile:true,hasTouch:true,viewport:{width:320,height:568}},reducedMotion:true});
+
  await scenario(origin,entry,'pawn battle: cancel computer work, isolate profiles and resume exactly once',async page=>{
   await open(page,cpu);
   await square(page,'e2').tap();await square(page,'e4').tap();

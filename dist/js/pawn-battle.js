@@ -1,3 +1,5 @@
+import {normalizeComputerLevel} from './computer.js';
+
 const files = 'abcdefgh';
 const other = side => side === 'w' ? 'b' : 'w';
 const direction = side => side === 'w' ? 1 : -1;
@@ -98,7 +100,7 @@ export function createPawnBattle(saved) {
  };
 }
 
-export async function choosePawnMove(position, {
+export async function suggestPawnMove(position, {
  isCancelled = () => false, yieldControl = () => new Promise(resolve => setTimeout(resolve, 0))
 } = {}) {
  if (isCancelled() || winner(position)) return null;
@@ -115,4 +117,109 @@ export async function choosePawnMove(position, {
   if (score > bestScore) { best = moveKey(move); bestScore = score; }
  }
  return best;
+}
+
+const levelKey = 'mate-pawn-level-v1';
+export function loadPawnLevel(storage) {
+ try { return normalizeComputerLevel(storage?.getItem(levelKey)); }
+ catch { return 'student'; }
+}
+export function savePawnLevel(storage, level) {
+ if (!storage || level !== normalizeComputerLevel(level)) return false;
+ try { storage.setItem(levelKey, level); return true; }
+ catch { return false; }
+}
+
+const WIN = 100000;
+function evaluate(position, side) {
+ let total = 0;
+ const entries = Object.entries(position.pieces);
+ for (const [square,color] of entries) {
+  const file = files.indexOf(square[0]), rank = Number(square[1]), step = direction(color);
+  const progress = 7 - Math.abs(goal(color) - rank);
+  const passed = !entries.some(([enemy,owner]) => owner !== color &&
+   Math.abs(files.indexOf(enemy[0]) - file) <= 1 && (Number(enemy[1]) - rank) * step > 0);
+  const defended = [-1,1].some(offset => position.pieces[key(file+offset,rank-step)] === color);
+  const blocked = position.pieces[key(file,rank+step)];
+  const threat = [-1,1].some(offset => position.pieces[key(file+offset,rank+step)] === other(color));
+  const score = 28 + progress * progress + (passed ? 4 * progress : 0) +
+   (defended ? 5 : 0) + (threat ? 6 : 0) - (blocked ? 10 : 0);
+  total += color === side ? score : -score;
+ }
+ return total;
+}
+
+export async function choosePawnMove(position, {
+ level = 'student', seed = 0, isCancelled = () => false,
+ yieldControl = () => new Promise(resolve => setTimeout(resolve,0))
+} = {}) {
+ if (isCancelled() || winner(position)) return null;
+ const moves = pawnMoves(position);
+ if (!moves.length) return null;
+ level = normalizeComputerLevel(level);
+ await yieldControl();
+ if (isCancelled()) return null;
+ if (level === 'beginner') {
+  const value = Math.imul((Number.isSafeInteger(seed) ? seed : 0) ^ 0x9e3779b9, 0x85ebca6b);
+  return moveKey(moves[(value >>> 0) % moves.length]);
+ }
+ const side = position.turn;
+ let nodes = 0;
+ const exhausted = Symbol('search budget');
+ const cancelled = Symbol('cancelled search');
+ function outcomeScore(end, depth) {
+  return end.winner === side ? WIN + depth : -WIN - depth;
+ }
+ async function search(state, depth, alpha, beta) {
+  if (isCancelled()) throw cancelled;
+  if (++nodes > 2400) throw exhausted;
+  if (nodes % 48 === 0) {
+   await yieldControl();
+   if (isCancelled()) throw cancelled;
+  }
+  const end = winner(state);
+  if (end) return outcomeScore(end, depth);
+  const replies = pawnMoves(state);
+  if (!replies.length) return 0;
+  if (!depth) return evaluate(state,side);
+  const max = state.turn === side;
+  let value = max ? -Infinity : Infinity;
+  for (const move of replies) {
+   const score = await search(advance(state,move),depth-1,alpha,beta);
+   if (max) { value=Math.max(value,score); alpha=Math.max(alpha,value); }
+   else { value=Math.min(value,score); beta=Math.min(beta,value); }
+   if (alpha >= beta) break;
+  }
+  return value;
+ }
+ let best = moves[0], bestScore = -Infinity;
+ for (const move of moves) {
+  const next = advance(position,move);
+  if (winner(next)?.winner === side) return isCancelled() ? null : moveKey(move);
+  const progress = 7 - Math.abs(goal(side) - Number(move.to[1]));
+  let value = (move.captured ? 10 : 0) + progress;
+  if (level !== 'student') {
+   const replies = pawnMoves(next);
+   if (replies.some(reply => winner(advance(next,reply))?.winner === next.turn)) value -= WIN;
+   else if (replies.some(reply => reply.capturedSquare === move.to)) value -= 16;
+  }
+  if (value > bestScore) { best=move;bestScore=value; }
+ }
+ if (level === 'master') {
+  // Update the fallback only after every root candidate at this depth was compared.
+  try {
+   for (const depth of [1,2,3]) {
+    let candidate = best, score = -Infinity;
+    for (const move of [best,...moves.filter(m=>m!==best)]) {
+     const value = await search(advance(position,move),depth,score,Infinity);
+     if (value > score) { candidate=move;score=value; }
+    }
+    best = candidate;
+   }
+  } catch (error) {
+   if (error === cancelled) return null;
+   if (error !== exhausted) throw error;
+  }
+ }
+ return isCancelled() ? null : moveKey(best);
 }
