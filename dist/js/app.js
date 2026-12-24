@@ -1,4 +1,4 @@
-import {createPawnBattle,choosePawnMove} from './pawn-battle.js';
+import {createPawnBattle,choosePawnMove,suggestPawnMove,loadPawnLevel,savePawnLevel} from './pawn-battle.js';
 import {parentProgress} from './parent-progress.js';
 import {learningBadges} from './learning-badges.js';
 import {createFamilyStore} from './family.js';
@@ -36,6 +36,7 @@ function cancelAction(){coach.cancel();actionEpoch++;busy=false;clearTimeout(def
 const profileGate=createRequestGate();
 let session=readSession(storage);
 let scopedStorage=playerStorage(storage,session?.player.id);
+let pawnLevel=loadPawnLevel(scopedStorage);
 const ranking=createRankingClient({base:RANKING_API,token:()=>session?.token||''});
 function readPending(id){try{const a=JSON.parse(storage?.getItem('mate-pending:'+id)||'[]');return Array.isArray(a)?a.filter(x=>typeof x.roundId==='string'&&Number.isInteger(x.score)).slice(0,100):[];}catch{return [];}}
 let sending=false;
@@ -56,7 +57,7 @@ function applyExperience(){
  const appearance=APPEARANCES.find(a=>a.id===experience.appearance),companion=COMPANIONS.find(c=>c.id===experience.companion);
  document.body.dataset.appearance=appearance.id;
  for(const [variable,value] of Object.entries({'--paper':appearance.paper,'--board-light':appearance.light,'--board-dark':appearance.dark,'--board-frame':appearance.frame,'--green':appearance.green,'--green-dark':appearance.greenDark}))document.body.style.setProperty(variable,value);
- $('computer-level').value=experience.computerLevel;updateComputerDescription();
+ $('computer-level').value=mode==='pawn-computer'?pawnLevel:experience.computerLevel;updateComputerDescription();
  $('move-speed').value=String(experience.moveSpeed);$('move-animation-button').textContent='Движение фигур: '+(experience.moveAnimation?'вкл':'выкл');$('move-animation-button').setAttribute('aria-pressed',String(experience.moveAnimation));
  $('appearance-choice').value=appearance.id;$('companion-choice').value=companion.id;
  $('home-companion-icon').innerHTML=pieceSvg(companion.piece,'w');$('home-companion-name').textContent=companion.name;
@@ -114,12 +115,15 @@ const computerParty=createLocalPartyUI({doc:document,getStorage:()=>scopedStorag
 const pawnParties=Object.fromEntries(['pawn-computer','pawn-local'].map(id=>[id,createLocalPartyUI({
  doc:document,getStorage:()=>scopedStorage,isCurrent:()=>mode===id,
  blocked:()=>mode!==id||overlayOpen()||document.hidden,paused:()=>paused,toast,animations,
- opponent:id==='pawn-computer'?choosePawnMove:null,suggest:choosePawnMove,createGame:createPawnBattle,pawnBattle:true,
+ opponent:id==='pawn-computer'?(position,options)=>choosePawnMove(position,{...options,level:pawnLevel,seed:Object.keys(position.pieces).sort().reduce((n,s)=>Math.imul(n,31)^s.charCodeAt(0)^s.charCodeAt(1),0)}):null,
+ suggest:suggestPawnMove,opponentName:()=>COMPUTER_LEVELS.find(l=>l.id===pawnLevel).name,createGame:createPawnBattle,pawnBattle:true,
  storageKey:`mate-${id}-v1`
 })]));
 function startPawnBattle(id){
  cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();
- mode=id;paused=false;document.body.classList.add('is-learning','is-pawn-battle');
+ mode=id;paused=false;
+ if(id==='pawn-computer'){$('computer-level').value=pawnLevel;$('computer-level').hidden=false;}
+ document.body.classList.add('is-learning','is-pawn-battle');
  pawnParties[id].start();updateProfile();
 }
 const learning=createLearningUI({doc:document,store:()=>familyActive?familyStore():miniGameActive?miniGameStore():learningStore(),animations,blocked:()=>mode!=='learn'||overlayOpen()||document.hidden,paused:()=>paused,toast,tone,home:()=>showHome(miniGameActive?'practice':undefined),narrate:text=>coach.say(text),voiceEnabled:()=>coach.enabled,isCurrent:()=>mode==='learn',collaborative:()=>familyActive,confirmSetupRestart,onProgress:()=>{if(!familyActive&&!miniGameActive)void learningSync?.run();}});
@@ -160,7 +164,7 @@ function renderHome(){
  }else if(homeView==='chess'){
   cards.replaceChildren($('chess-cards').content.cloneNode(true));
   updateComputerDescription();
-  $('choose-computer').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='computer';$('computer-level').hidden=false;paused=false;document.body.classList.add('is-learning');computerParty.start();updateProfile();};
+  $('choose-computer').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='computer';$('computer-level').value=experience.computerLevel;$('computer-level').hidden=false;paused=false;document.body.classList.add('is-learning');computerParty.start();updateProfile();};
   $('choose-local').onclick=()=>{cancelAction();clock.pause();closeMenu(false);closeModal();leaveHome();mode='local';paused=false;document.body.classList.add('is-learning');localParty.start();updateProfile();};
  }else if(homeView==='practice'){
   cards.replaceChildren($('mini-game-cards').content.cloneNode(true));
@@ -443,7 +447,7 @@ function switchPlayer(value){
  if(mode==='play'&&state.answers.length)settle();
  cancelAction();clock.pause();session=value;
  try{if(value)storage?.setItem('mate-player-session',JSON.stringify(value));else storage?.removeItem('mate-player-session');}catch{toast('Вход сохранится только до закрытия страницы.');}
- scopedStorage=playerStorage(storage,session?.player.id);progress=loadProgress(scopedStorage);mode='ready';state=createRound(pick());roundId=createRoundId();selected=null;defenseShown=false;solutionView=null;paused=false;
+ scopedStorage=playerStorage(storage,session?.player.id);pawnLevel=loadPawnLevel(scopedStorage);progress=loadProgress(scopedStorage);mode='ready';state=createRound(pick());roundId=createRoundId();selected=null;defenseShown=false;solutionView=null;paused=false;
  familyActive=false;miniGameActive=false;learning.reset();closeModal();showHome();void flushScores();void learningSync.run();
 }
 async function showRanking(){
@@ -489,6 +493,14 @@ $('effects-button').onclick=()=>{cancelAction();experience.effects=!experience.e
 $('move-animation-button').onclick=()=>{cancelAction();experience.moveAnimation=!experience.moveAnimation;applyExperience();if(!saveExperience(storage,experience))toast('Настройка движения изменена только на этот сеанс.');};
 $('computer-level').onchange=event=>{
  const level=event.target.value;
+ if(mode==='pawn-computer'){
+  if(level===pawnLevel||!COMPUTER_LEVELS.some(l=>l.id===level))return;
+  cancelAction();
+  pawnLevel=level;
+  if(!savePawnLevel(scopedStorage,level))toast('Уровень пешечного боя изменён только на этот сеанс.');
+  pawnParties[mode].render();
+  return;
+ }
  if(mode!=='computer'||level===experience.computerLevel||!COMPUTER_LEVELS.some(l=>l.id===level))return;
  cancelAction();
  experience.computerLevel=level;
